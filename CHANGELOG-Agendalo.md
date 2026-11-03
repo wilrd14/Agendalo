@@ -2,6 +2,12 @@
 
 Sistema de Reservas SaaS (Next.js 16 + Supabase + Tailwind + shadcn/ui + TypeScript).
 
+## 3 de noviembre de 2026
+
+### Dominio `agendalo.us` y comisión sobre pagos online
+- **Dominio:** el dominio de producción será `agendalo.us` (antes se planeaba `agendalo.com`; sigue pendiente de compra). Actualizadas las referencias en `PRD-Agendalo.md`, `LANDING-Agendalo.md` y el fallback de `SITE_URL` en la Edge Function `appointment-reminders`. `.env.example` documenta que en producción `EMAIL_FROM` será `Agendalo <notifications@agendalo.us>` una vez verificado el dominio en Resend (el valor de desarrollo no cambia).
+- **Comisión:** Agendalo sí cobrará una comisión porcentual sobre los pagos online; la cifra está por definir. El PRD lo refleja así y se eliminó la promesa de "sin comisión" de la landing, la presentación y la lista de beneficios del plan Pro en Billing. No se implementó lógica de comisión.
+
 ## 16 de septiembre de 2026
 
 ### Hardening de seguridad — QA + Pentest del Módulo Financiero Pro

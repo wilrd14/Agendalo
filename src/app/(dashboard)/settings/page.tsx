@@ -41,7 +41,7 @@ export default async function SettingsPage() {
   return (
     <div>
       <div className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Configuración</h1>
+        <h1 className="font-display text-5xl md:text-6xl text-foreground">Configuración</h1>
         <p className="text-sm text-muted-foreground">Datos del negocio, horarios y métodos de pago</p>
       </div>
       <div className="space-y-6">

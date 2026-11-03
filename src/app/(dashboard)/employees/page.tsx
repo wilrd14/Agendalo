@@ -33,7 +33,7 @@ export default async function EmployeesPage() {
   return (
     <div className="max-w-4xl">
       <div className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Empleados</h1>
+        <h1 className="font-display text-5xl md:text-6xl text-foreground">Empleados</h1>
         <p className="text-sm text-muted-foreground">Tu equipo y sus horarios de atención</p>
       </div>
       <EmployeesManager

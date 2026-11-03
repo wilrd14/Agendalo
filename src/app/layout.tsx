@@ -1,17 +1,18 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Archivo } from "next/font/google";
 import { Toaster } from "@/components/ui/sonner";
 import "./globals.css";
 
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-sans",
+const archivo = Archivo({
+  subsets: ["latin", "latin-ext"],
+  axes: ["wdth"],
+  variable: "--font-archivo",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "Agendalo - Sistema de Reservas",
-  description: "Sistema de reservas online para negocios",
+  title: "Agendalo — Reservas y cobros online para tu negocio",
+  description: "Tus clientes reservan y pagan solos desde tu enlace. Citas, horarios, empleados y pagos en un solo lugar.",
 };
 
 export default function RootLayout({
@@ -20,7 +21,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es" className={inter.variable}>
+    <html lang="es" className={archivo.variable}>
       <body className="antialiased">
         {children}
         <Toaster />

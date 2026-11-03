@@ -4,7 +4,8 @@ import Link from "next/link";
 import { SITE_HOST } from "@/lib/utils";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useEffect, useState } from "react";
 import { User } from "@supabase/supabase-js";
 import {
@@ -19,6 +20,7 @@ import {
   Settings,
   LogOut,
   ExternalLink,
+  Menu,
 } from "lucide-react";
 
 const navSections = [
@@ -63,6 +65,7 @@ export default function DashboardLayout({
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [business, setBusiness] = useState<Business | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const supabase = createClient();
 
   useEffect(() => {
@@ -87,97 +90,116 @@ export default function DashboardLayout({
     router.refresh();
   };
 
+  const nav = (onNavigate?: () => void) => (
+    <>
+      <nav aria-label="Secciones del panel" className="flex-1 overflow-y-auto px-3 py-6 space-y-6">
+        {navSections.map((section) => (
+          <ul key={section.label} aria-label={section.label} className="space-y-0.5">
+            {section.items.map((item) => {
+              const Icon = item.icon;
+              const active = pathname === item.href;
+              return (
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    onClick={onNavigate}
+                    aria-current={active ? "page" : undefined}
+                    className={`flex items-center gap-3 px-3 py-2.5 text-[15px] transition-colors ${
+                      active
+                        ? "bg-primary text-primary-foreground font-semibold"
+                        : "text-sidebar-foreground/75 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" strokeWidth={active ? 2.5 : 2} />
+                    {item.label}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        ))}
+      </nav>
+
+      <div className="p-3 space-y-3">
+        {business ? (
+          <Link
+            href={`/${business.slug}`}
+            target="_blank"
+            className="flex items-center justify-between gap-2 px-3 py-3 bg-sidebar-accent text-sm text-sidebar-foreground hover:bg-[#303030] transition-colors"
+          >
+            <span className="min-w-0">
+              <span className="block text-xs text-sidebar-foreground/60">Tu página de reservas</span>
+              <span className="block truncate">{SITE_HOST}/{business.slug}</span>
+            </span>
+            <ExternalLink className="h-4 w-4 shrink-0" />
+          </Link>
+        ) : (
+          <div className="p-3 bg-sidebar-accent">
+            <p className="text-sm text-sidebar-foreground mb-3">
+              Aún no has configurado tu negocio
+            </p>
+            <Link href="/onboarding" className={buttonVariants({ size: "sm", className: "w-full" })}>
+              Configurar negocio
+            </Link>
+          </div>
+        )}
+        {user && (
+          <div className="flex items-center justify-between gap-2 px-1">
+            <span className="text-sm text-sidebar-foreground/70 truncate">{user.email}</span>
+            <button
+              type="button"
+              aria-label="Cerrar sesión"
+              title="Cerrar sesión"
+              onClick={handleLogout}
+              className="inline-flex size-9 shrink-0 items-center justify-center text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-foreground transition-colors"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
+
+  const wordmark = (
+    <Link href="/overview" className="font-display text-3xl text-sidebar-foreground">
+      Agendalo
+    </Link>
+  );
+
   return (
     <div className="flex min-h-screen bg-background">
-      <aside className="w-64 shrink-0 bg-sidebar border-r border-sidebar-border flex flex-col">
-        <div className="h-16 flex items-center px-5 border-b border-sidebar-border">
-          <Link href="/overview" className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-sm font-bold">
-              A
-            </span>
-            <span className="text-lg font-semibold tracking-tight text-sidebar-foreground">
-              Agendalo
-            </span>
-          </Link>
-        </div>
-
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-          {navSections.map((section) => (
-            <div key={section.label}>
-              <p className="px-3 mb-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-                {section.label}
-              </p>
-              <div className="space-y-0.5">
-                {section.items.map((item) => {
-                  const Icon = item.icon;
-                  const active = pathname === item.href;
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      className={`flex items-center gap-2.5 px-3 py-2 rounded-md text-sm transition-colors ${
-                        active
-                          ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
-                          : "text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
-                      }`}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" strokeWidth={active ? 2.25 : 2} />
-                      {item.label}
-                    </Link>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </nav>
-
-        <div className="p-3 border-t border-sidebar-border space-y-3">
-          {business ? (
-            <Link
-              href={`/${business.slug}`}
-              target="_blank"
-              className="flex items-center justify-between gap-2 px-3 py-2.5 bg-muted rounded-md text-xs text-muted-foreground hover:text-foreground transition-colors group"
-            >
-              <span className="truncate">{SITE_HOST}/{business.slug}</span>
-              <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-60 group-hover:opacity-100" />
-            </Link>
-          ) : (
-            <div className="p-3 bg-accent rounded-md">
-              <p className="text-xs text-accent-foreground mb-2">
-                Aún no has configurado tu negocio
-              </p>
-              <Link href="/onboarding">
-                <Button size="sm" className="w-full">
-                  Configurar negocio
-                </Button>
-              </Link>
-            </div>
-          )}
-          {user && (
-            <div className="flex items-center justify-between gap-2 px-1">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 shrink-0 rounded-full bg-primary flex items-center justify-center text-primary-foreground text-sm font-semibold">
-                  {user.email?.charAt(0).toUpperCase()}
-                </div>
-                <span className="text-sm text-muted-foreground truncate">
-                  {user.email}
-                </span>
-              </div>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                title="Cerrar sesión"
-                onClick={handleLogout}
-              >
-                <LogOut className="h-4 w-4" />
-              </Button>
-            </div>
-          )}
-        </div>
+      <aside className="hidden lg:flex w-64 shrink-0 bg-sidebar text-sidebar-foreground flex-col sticky top-0 h-screen">
+        <div className="h-20 flex items-end px-6 pb-2">{wordmark}</div>
+        {nav()}
       </aside>
-      <main className="flex-1 min-w-0 p-6 md:p-8">
-        {children}
-      </main>
+
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="lg:hidden sticky top-0 z-40 flex h-14 items-center justify-between bg-sidebar px-4">
+          {wordmark}
+          <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+            <SheetTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label="Abrir menú"
+                  className="inline-flex size-10 items-center justify-center text-sidebar-foreground"
+                />
+              }
+            >
+              <Menu className="h-5 w-5" />
+            </SheetTrigger>
+            <SheetContent side="left" className="bg-sidebar text-sidebar-foreground border-0 p-0 gap-0 w-72">
+              <SheetTitle className="sr-only">Menú</SheetTitle>
+              <div className="h-14 flex items-center px-6">{wordmark}</div>
+              {nav(() => setMenuOpen(false))}
+            </SheetContent>
+          </Sheet>
+        </header>
+        <main className="flex-1 min-w-0 px-4 py-6 sm:px-6 md:px-10 md:py-10">
+          {children}
+        </main>
+      </div>
     </div>
   );
 }

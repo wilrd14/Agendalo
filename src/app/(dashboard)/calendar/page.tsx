@@ -33,7 +33,7 @@ export default async function CalendarPage() {
   return (
     <div>
       <div className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Calendario</h1>
+        <h1 className="font-display text-5xl md:text-6xl text-foreground">Calendario</h1>
         <p className="text-sm text-muted-foreground">Vista semanal de la disponibilidad y las citas agendadas</p>
       </div>
       <CalendarView initialAppointments={(appointments ?? []) as never} />

@@ -29,7 +29,7 @@ export default async function ServicesPage() {
   return (
     <div>
       <div className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Servicios</h1>
+        <h1 className="font-display text-5xl md:text-6xl text-foreground">Servicios</h1>
         <p className="text-sm text-muted-foreground">Lo que ofreces, con duración y precio</p>
       </div>
       <ServicesManager

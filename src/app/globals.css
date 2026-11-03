@@ -7,9 +7,15 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-sans), "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono);
-  --font-heading: var(--font-sans);
+  --font-heading: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --color-ink: var(--ink);
+  --color-paper: var(--paper);
+  --color-pink: var(--pink);
+  --color-marker: var(--marker);
+  --color-tone-1: var(--tone-1);
+  --color-tone-2: var(--tone-2);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -50,78 +56,76 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Agendalo Design System — esmeralda + azul (mismo sistema del landing) */
+/* Agendalo — mundo "Afiche de fiesta": papel, tinta negra, rosa fluorescente, amarillo resaltador */
 :root {
-  --background: oklch(0.99 0.003 240);
-  --foreground: oklch(0.2 0.03 240);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0.03 240);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.03 240);
-  --primary: oklch(0.6 0.135 162);
-  --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.96 0.02 230);
-  --secondary-foreground: oklch(0.45 0.16 255);
-  --muted: oklch(0.97 0.006 240);
-  --muted-foreground: oklch(0.5 0.02 240);
-  --accent: oklch(0.95 0.04 165);
-  --accent-foreground: oklch(0.4 0.1 165);
-  --brand-blue: oklch(0.55 0.19 258);
-  --brand-blue-foreground: oklch(0.99 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.92 0.008 240);
-  --input: oklch(0.92 0.008 240);
-  --ring: oklch(0.6 0.135 162);
-  --chart-1: oklch(0.6 0.135 162);
-  --chart-2: oklch(0.55 0.19 258);
-  --chart-3: oklch(0.75 0.13 165);
-  --chart-4: oklch(0.7 0.15 255);
-  --chart-5: oklch(0.5 0.1 200);
-  --radius: 0.75rem;
-  --sidebar: oklch(1 0 0);
-  --sidebar-foreground: oklch(0.2 0.03 240);
-  --sidebar-primary: oklch(0.6 0.135 162);
-  --sidebar-primary-foreground: oklch(0.99 0 0);
-  --sidebar-accent: oklch(0.95 0.04 165);
-  --sidebar-accent-foreground: oklch(0.4 0.1 165);
-  --sidebar-border: oklch(0.94 0.008 240);
-  --sidebar-ring: oklch(0.6 0.135 162);
+  --paper: #f6f6f3;
+  --ink: #141414;
+  --pink: #ff3d7f;
+  --pink-press: #e82a6b;
+  --marker: #ffe14d;
+  --tone-1: #ecece7;
+  --tone-2: #e2e2dc;
+
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --card: #ffffff;
+  --card-foreground: var(--ink);
+  --popover: #ffffff;
+  --popover-foreground: var(--ink);
+  --primary: var(--pink);
+  --primary-foreground: var(--ink);
+  --secondary: var(--tone-1);
+  --secondary-foreground: var(--ink);
+  --muted: var(--tone-1);
+  --muted-foreground: #55554f;
+  --accent: var(--marker);
+  --accent-foreground: var(--ink);
+  --brand-blue: #1f5bff;
+  --brand-blue-foreground: #ffffff;
+  --destructive: #c8102e;
+  --border: var(--tone-2);
+  --input: #cfcfc8;
+  --ring: var(--ink);
+  --chart-1: var(--ink);
+  --chart-2: var(--pink);
+  --chart-3: #8a8a83;
+  --chart-4: var(--marker);
+  --chart-5: #c4c4bd;
+  --radius: 0rem;
+  --sidebar: var(--ink);
+  --sidebar-foreground: #f6f6f3;
+  --sidebar-primary: var(--pink);
+  --sidebar-primary-foreground: var(--ink);
+  --sidebar-accent: #262626;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #262626;
+  --sidebar-ring: var(--pink);
 }
 
 .dark {
-  --background: oklch(0.16 0.02 240);
-  --foreground: oklch(0.96 0.005 240);
-  --card: oklch(0.2 0.02 240);
-  --card-foreground: oklch(0.96 0.005 240);
-  --popover: oklch(0.2 0.02 240);
-  --popover-foreground: oklch(0.96 0.005 240);
-  --primary: oklch(0.68 0.14 162);
-  --primary-foreground: oklch(0.16 0.02 240);
-  --secondary: oklch(0.27 0.03 240);
-  --secondary-foreground: oklch(0.85 0.05 230);
-  --muted: oklch(0.25 0.02 240);
-  --muted-foreground: oklch(0.68 0.02 240);
-  --accent: oklch(0.3 0.05 165);
-  --accent-foreground: oklch(0.9 0.05 165);
-  --brand-blue: oklch(0.65 0.16 258);
-  --brand-blue-foreground: oklch(0.16 0.02 240);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.68 0.14 162);
-  --chart-1: oklch(0.68 0.14 162);
-  --chart-2: oklch(0.65 0.16 258);
-  --chart-3: oklch(0.75 0.13 165);
-  --chart-4: oklch(0.7 0.15 255);
-  --chart-5: oklch(0.6 0.1 200);
-  --sidebar: oklch(0.2 0.02 240);
-  --sidebar-foreground: oklch(0.96 0.005 240);
-  --sidebar-primary: oklch(0.68 0.14 162);
-  --sidebar-primary-foreground: oklch(0.16 0.02 240);
-  --sidebar-accent: oklch(0.3 0.05 165);
-  --sidebar-accent-foreground: oklch(0.9 0.05 165);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.68 0.14 162);
+  --background: #101010;
+  --foreground: #f6f6f3;
+  --card: #1a1a1a;
+  --card-foreground: #f6f6f3;
+  --popover: #1a1a1a;
+  --popover-foreground: #f6f6f3;
+  --primary: var(--pink);
+  --primary-foreground: var(--ink);
+  --secondary: #242424;
+  --secondary-foreground: #f6f6f3;
+  --muted: #242424;
+  --muted-foreground: #b4b4ad;
+  --accent: var(--marker);
+  --accent-foreground: var(--ink);
+  --destructive: #ff5a6e;
+  --border: #2c2c2c;
+  --input: #3a3a3a;
+  --ring: #f6f6f3;
+  --sidebar: #000000;
+  --sidebar-foreground: #f6f6f3;
+  --sidebar-accent: #1f1f1f;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #1f1f1f;
 }
 
 @layer base {
@@ -134,4 +138,66 @@
   html {
     @apply font-sans;
   }
+}
+
+@layer base {
+  ::selection {
+    background: var(--marker);
+    color: var(--ink);
+  }
+  html {
+    scrollbar-color: #8a8a83 transparent;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    caret-color: var(--pink);
+    font-variation-settings: "wdth" 100;
+  }
+  a {
+    text-underline-offset: 0.2em;
+    text-decoration-thickness: 2px;
+  }
+  :focus-visible {
+    outline: 3px solid var(--ink);
+    outline-offset: 2px;
+  }
+}
+
+@layer utilities {
+  /* Tipo de madera: Archivo condensado al máximo, negro, mayúsculas */
+  .font-display {
+    font-family: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+    font-weight: 900;
+    font-variation-settings: "wdth" 62;
+    text-transform: uppercase;
+    letter-spacing: -0.01em;
+    line-height: 0.88;
+  }
+  .font-condensed {
+    font-variation-settings: "wdth" 75;
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  .marker {
+    background: var(--marker);
+    color: var(--ink);
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+    padding-inline: 0.12em;
+  }
+}
+
+@keyframes reprint {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.reprint > * {
+  animation: reprint 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.reprint > *:nth-child(2) { animation-delay: 60ms; }
+.reprint > *:nth-child(3) { animation-delay: 120ms; }
+.reprint > *:nth-child(4) { animation-delay: 180ms; }
+@media (prefers-reduced-motion: reduce) {
+  .reprint > * { animation: none; }
 }

@@ -78,7 +78,7 @@ export default async function ClientsPage() {
   return (
     <div>
       <div className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Clientes</h1>
+        <h1 className="font-display text-5xl md:text-6xl text-foreground">Clientes</h1>
         <p className="text-sm text-muted-foreground">Todas las personas que han reservado contigo</p>
       </div>
       <ClientsList clients={clients} />

@@ -1,4 +1,4 @@
-﻿import { redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import ClientsList from "@/components/clients/clients-list";
 
@@ -31,7 +31,7 @@ export default async function ClientsPage() {
 
   const { data: business } = await supabase
     .from("businesses")
-    .select("id")
+    .select("id, slug")
     .eq("owner_id", user.id)
     .maybeSingle();
 
@@ -76,12 +76,15 @@ export default async function ClientsPage() {
   );
 
   return (
-    <div>
+    <div className="mx-auto max-w-6xl">
       <div className="mb-6">
         <h1 className="font-display text-5xl md:text-6xl text-foreground">Clientes</h1>
-        <p className="text-sm text-muted-foreground">Todas las personas que han reservado contigo</p>
+        <p className="mt-2 text-sm text-muted-foreground">Todas las personas que han reservado contigo</p>
       </div>
-      <ClientsList clients={clients} />
+      <ClientsList
+        clients={clients}
+        publicUrl={business.slug ? `/${business.slug}` : undefined}
+      />
     </div>
   );
 }

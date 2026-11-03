@@ -58,7 +58,7 @@
 
 /* Agendalo — mundo "Afiche de fiesta": papel, tinta negra, rosa fluorescente, amarillo resaltador */
 :root {
-  --paper: #f6f6f3;
+  --paper: #f2f3f3;
   --ink: #141414;
   --pink: #ff3d7f;
   --pink-press: #e82a6b;
@@ -201,3 +201,15 @@
 @media (prefers-reduced-motion: reduce) {
   .reprint > * { animation: none; }
 }
+
+[data-reveal] > * {
+  transition: opacity 600ms cubic-bezier(0.16, 1, 0.3, 1), transform 600ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+[data-reveal="waiting"] > * {
+  opacity: 0;
+  transform: translateY(24px);
+}
+[data-reveal="in"] > *:nth-child(2) { transition-delay: 80ms; }
+[data-reveal="in"] > *:nth-child(3) { transition-delay: 160ms; }
+[data-reveal="in"] > *:nth-child(4) { transition-delay: 240ms; }
+[data-reveal="in"] > *:nth-child(5) { transition-delay: 320ms; }

@@ -46,3 +46,6 @@ next-env.d.ts
 
 # worktrees de agentes
 .claude/worktrees/
+
+# capturas de inspección de diseño
+.taste-skill/

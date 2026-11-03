@@ -1,5 +1,6 @@
+// .env.example documenta "sandbox | live"; se acepta también "production".
 const PAYPAL_BASE =
-  process.env.PAYPAL_ENV === "production"
+  process.env.PAYPAL_ENV === "live" || process.env.PAYPAL_ENV === "production"
     ? "https://api-m.paypal.com"
     : "https://api-m.sandbox.paypal.com";
 

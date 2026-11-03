@@ -152,6 +152,25 @@ Abre [http://localhost:3000](http://localhost:3000).
 | `npm run lint` | ESLint |
 | `npm test` | Tests con Vitest |
 
+### Planes de suscripción de PayPal
+
+Las suscripciones necesitan `PAYPAL_PLAN_BASIC_ID` y `PAYPAL_PLAN_PRO_ID`. El script `scripts/paypal-create-plans.mjs` (Node 22+, sin dependencias) crea en PayPal el producto **Agendalo** y los planes **Basic (85 USD/mes)** y **Pro (170 USD/mes)**, y luego imprime las dos líneas para pegar en el entorno. Es idempotente: si el producto o los planes ya existen (busca por nombre), los reutiliza.
+
+```bash
+# Sandbox (usa PAYPAL_ENV, NEXT_PUBLIC_PAYPAL_CLIENT_ID y PAYPAL_CLIENT_SECRET del archivo)
+node scripts/paypal-create-plans.mjs --env .env.local
+
+# Live: con un archivo que tenga PAYPAL_ENV=live y las credenciales live.
+# Pide --confirm-live para no crear planes reales por accidente.
+node scripts/paypal-create-plans.mjs --env .env.production --confirm-live
+```
+
+Copia `PAYPAL_PLAN_BASIC_ID=...` y `PAYPAL_PLAN_PRO_ID=...` en `.env.local` o en las variables de entorno del hosting. Los IDs de sandbox y de live son distintos. El secret nunca se imprime.
+
+- **Moneda:** USD, porque PayPal no admite suscripciones en DOP.
+- **Prueba gratuita:** los planes no traen ciclo de prueba. La app ya da 14 días gratis desde que se crea el negocio (`TRIAL_DAYS` en `src/lib/plans.ts`), y la suscripción empieza a cobrar cuando el negocio se suscribe.
+- **Cambio de precio:** en PayPal no se puede cambiar el precio de un plan existente desde este script. Edita el precio en el script y vuelve a correrlo: el nombre del plan incluye el precio, así que se crean planes nuevos y los anteriores no se tocan. Desactiva los anteriores en PayPal cuando ya no tengan suscriptores.
+
 > ⚠️ Nunca subas `.env.local` al repositorio. Las claves `SUPABASE_SERVICE_ROLE_KEY`, `PAYPAL_CLIENT_SECRET` y `RESEND_API_KEY` solo deben existir en el servidor.
 
 ---

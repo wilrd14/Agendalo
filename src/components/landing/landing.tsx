@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { SITE_HOST } from "@/lib/utils";
@@ -155,13 +156,12 @@ export function Landing() {
           <Reveal className="grid grid-cols-2 lg:grid-cols-4 gap-1 bg-marker">
             {STREET.map((p) => (
               <figure key={p.src} className="overflow-hidden aspect-[4/3]">
-                <img
+                <Image
                   src={p.src}
+                  sizes="(min-width: 1024px) 25vw, 50vw"
                   alt={p.alt}
                   width={1920}
                   height={1280}
-                  loading="lazy"
-                  decoding="async"
                   className="h-full w-full object-cover transition-transform duration-700 ease-out hover:scale-[1.04]"
                 />
               </figure>
@@ -278,13 +278,12 @@ export function Landing() {
               <h2 id="faq-titulo" className="font-display text-[clamp(2.75rem,5vw,5rem)]">
                 Preguntas
               </h2>
-              <img
+              <Image
+                sizes="(min-width: 1024px) 30vw, 0px"
                 src="/landing/calle-las-damas-santo-domingo-zona-colonial.jpg"
                 alt="Calle Las Damas en la Zona Colonial de Santo Domingo"
                 width={1920}
                 height={1440}
-                loading="lazy"
-                decoding="async"
                 className="mt-10 hidden lg:block w-full aspect-[3/4] object-cover"
               />
             </div>

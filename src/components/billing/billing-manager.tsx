@@ -56,7 +56,6 @@ const plans: {
       "Recordatorios por SMS (opcional)",
       "Historial de clientes avanzado",
       "Soporte prioritario",
-      "Sin comisión por reserva",
       "Múltiples servicios ilimitados",
     ],
   },

@@ -2,22 +2,13 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
-import {
-  Wallet,
-  CheckCircle2,
-  Clock,
-  List,
-  TrendingUp,
-  Download,
-  FileText,
-  Lock,
-} from "lucide-react";
+import { Download, FileText, Lock, Search } from "lucide-react";
+import { formatMoney } from "@/lib/money";
 import type { BusinessPlan } from "@/lib/plans";
 
 export interface PaymentRow {
@@ -45,14 +36,15 @@ export interface PaymentStats {
   count: number;
 }
 
+/** Estado como marca + palabra: la forma distingue, el color solo señala lo fallido. */
 const statusConfig: Record<
   string,
-  { label: string; className: string }
+  { label: string; dot: string; text: string }
 > = {
-  completed: { label: "Completado", className: "bg-emerald-100 text-emerald-700" },
-  pending: { label: "Pendiente", className: "bg-amber-100 text-amber-700" },
-  failed: { label: "Fallido", className: "bg-red-100 text-red-700" },
-  refunded: { label: "Reembolsado", className: "bg-muted text-muted-foreground" },
+  completed: { label: "Completado", dot: "bg-foreground", text: "text-foreground" },
+  pending: { label: "Pendiente", dot: "border-2 border-foreground bg-transparent", text: "text-foreground" },
+  failed: { label: "Fallido", dot: "bg-destructive", text: "text-destructive" },
+  refunded: { label: "Reembolsado", dot: "bg-muted-foreground/50", text: "text-muted-foreground" },
 };
 
 const methodLabel: Record<string, string> = {
@@ -160,200 +152,196 @@ export default function PaymentsList({
       head: [["Servicio", "Fecha", "Monto", "Tipo", "Método", "Estado", "Referencia"]],
       body: rows.map((r) => [r.service, r.date, r.amount, r.type, r.method, r.status, r.reference]),
       styles: { fontSize: 9 },
-      headStyles: { fillColor: [37, 99, 235] },
+      headStyles: { fillColor: [20, 20, 20] },
     });
 
     const filename = `agendalo-pagos-${format(new Date(), "yyyy-MM-dd")}.pdf`;
     doc.save(filename);
   };
 
-  const metricCards = [
-    {
-      label: "Ingresos totales",
-      value: `${stats.total.toFixed(2)} ${currency}`,
-      icon: <TrendingUp className="h-5 w-5" />,
-      className: "bg-primary",
-    },
-    {
-      label: "Pagos completados",
-      value: String(stats.completedCount),
-      icon: <CheckCircle2 className="h-5 w-5" />,
-      className: "bg-emerald-500",
-    },
-    {
-      label: "Pendientes",
-      value: String(stats.pendingCount),
-      icon: <Clock className="h-5 w-5" />,
-      className: "bg-amber-500",
-    },
-    {
-      label: "Total registros",
-      value: String(stats.count),
-      icon: <List className="h-5 w-5" />,
-      className: "bg-blue-500",
-    },
-  ];
+  const proHint = "Los reportes exportables son una función del plan Pro";
 
   return (
-    <div className="space-y-6">
-      {/* Metrics */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {metricCards.map((m) => (
-          <Card key={m.label}>
-            <CardContent className="pt-6">
-              <div className="flex items-center gap-3">
-                <div
-                  className={`w-10 h-10 rounded-lg ${m.className} text-white flex items-center justify-center`}
-                >
-                  {m.icon}
-                </div>
-                <div>
-                  <p className="text-xs text-muted-foreground">{m.label}</p>
-                  <p className="text-xl font-bold text-foreground">{m.value}</p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-
-      {/* Filters */}
-      <div className="flex flex-col md:flex-row gap-4 items-start md:items-center justify-between">
-        <div className="flex gap-2 flex-wrap">
-          <Button
-            size="sm"
-            variant={filter === "all" ? "default" : "outline"}
-            onClick={() => setFilter("all")}
-          >
-            Todos
-          </Button>
-          {Object.entries(statusConfig).map(([key, cfg]) => (
-            <Button
-              key={key}
-              size="sm"
-              variant={filter === key ? "default" : "outline"}
-              onClick={() => setFilter(key)}
-            >
-              {cfg.label}
-            </Button>
-          ))}
+    <div className="space-y-8">
+      {/* Cifras: una franja dividida, el ingreso cobrado es el dato que importa */}
+      <dl className="grid grid-cols-2 border-y border-foreground bg-card md:grid-cols-[2fr_1fr_1fr_1fr]">
+        <div className="col-span-2 border-b border-border px-4 py-4 md:col-span-1 md:border-b-0 md:border-r">
+          <dt className="text-sm text-muted-foreground">Ingresos cobrados</dt>
+          <dd className="mt-1 font-display text-4xl tabular sm:text-5xl">
+            <span className="marker">{formatMoney(stats.total, currency)}</span>
+          </dd>
         </div>
-        <Input
-          className="md:w-64"
-          placeholder="Buscar por servicio, transacción o fecha..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-      </div>
+        <div className="border-r border-border px-4 py-4">
+          <dt className="text-sm text-muted-foreground">Completados</dt>
+          <dd className="mt-1 text-2xl font-bold tabular">{stats.completedCount}</dd>
+        </div>
+        <div className="px-4 py-4 md:border-r md:border-border">
+          <dt className="text-sm text-muted-foreground">Pendientes</dt>
+          <dd className="mt-1 text-2xl font-bold tabular">{stats.pendingCount}</dd>
+        </div>
+        <div className="col-span-2 border-t border-border px-4 py-4 md:col-span-1 md:border-t-0">
+          <dt className="text-sm text-muted-foreground">Registros</dt>
+          <dd className="mt-1 text-2xl font-bold tabular">{stats.count}</dd>
+        </div>
+      </dl>
 
-      {/* Table */}
-      <Card>
-        <CardHeader>
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <CardTitle className="text-base">Historial de pagos</CardTitle>
-            <div className="flex items-center gap-2 flex-wrap">
-              {!isPro && (
-                <span className="flex items-center gap-1 text-xs font-medium text-muted-foreground bg-muted px-2.5 py-1 rounded-full shrink-0">
-                  <Lock className="h-3 w-3" /> Plan Pro
-                </span>
-              )}
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={exportCsv}
-                disabled={!isPro || filtered.length === 0}
-                title={!isPro ? "Los reportes exportables son una función del plan Pro" : undefined}
-              >
-                <Download className="mr-1.5 h-4 w-4" /> Exportar CSV
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={exportPdf}
-                disabled={!isPro || filtered.length === 0}
-                title={!isPro ? "Los reportes exportables son una función del plan Pro" : undefined}
-              >
-                <FileText className="mr-1.5 h-4 w-4" /> Exportar PDF
-              </Button>
-            </div>
+      <section aria-labelledby="payments-history-title" className="space-y-4">
+        <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+          <h2 id="payments-history-title" className="text-lg font-bold">
+            Historial de pagos
+          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={exportCsv}
+              disabled={!isPro || filtered.length === 0}
+              title={!isPro ? proHint : undefined}
+            >
+              {!isPro ? <Lock className="h-3.5 w-3.5" /> : <Download className="h-3.5 w-3.5" />}
+              Exportar CSV
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={exportPdf}
+              disabled={!isPro || filtered.length === 0}
+              title={!isPro ? proHint : undefined}
+            >
+              {!isPro ? <Lock className="h-3.5 w-3.5" /> : <FileText className="h-3.5 w-3.5" />}
+              Exportar PDF
+            </Button>
           </div>
-          {!isPro && (
-            <div className="rounded-md border border-accent bg-accent/40 px-4 py-3 flex items-center justify-between gap-4 flex-wrap mt-2">
-              <p className="text-sm text-accent-foreground">
-                Exportar reportes en PDF y CSV es una función del <span className="font-medium">plan Pro</span>.
-              </p>
-              <Link href="/billing">
-                <Button size="sm" variant="secondary">Ver plan Pro</Button>
-              </Link>
-            </div>
-          )}
-        </CardHeader>
-        <CardContent>
-          {filtered.length === 0 ? (
-            <div className="text-center py-12 text-muted-foreground">
-              <Wallet className="h-10 w-10 mx-auto mb-3 text-muted-foreground/50" />
-              <p>No hay pagos registrados.</p>
-              <p className="text-sm">
-                Marca una cita como completada y usa el botón Registrar pago
-                desde la sección Citas.
-              </p>
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-muted-foreground">
-                    <th className="pb-3 pr-4">Servicio</th>
-                    <th className="pb-3 pr-4">Fecha</th>
-                    <th className="pb-3 pr-4">Monto</th>
-                    <th className="pb-3 pr-4">Tipo</th>
-                    <th className="pb-3 pr-4">Método</th>
-                    <th className="pb-3 pr-4">Estado</th>
-                    <th className="pb-3">Referencia</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map((p) => (
-                    <tr key={p.id} className="border-b last:border-0">
-                      <td className="py-3 pr-4 font-medium text-foreground">
-                        {p.appointments?.services?.name ?? "—"}
+        </div>
+
+        {!isPro && (
+          <p className="text-sm text-muted-foreground">
+            Exportar reportes en PDF y CSV es una función del plan Pro.{" "}
+            <Link href="/billing" className="font-semibold text-foreground underline">
+              Ver plan Pro
+            </Link>
+          </p>
+        )}
+
+        {/* Filtros */}
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div
+            role="group"
+            aria-label="Filtrar por estado"
+            className="-mx-4 flex gap-1.5 overflow-x-auto px-4 pb-1 md:mx-0 md:flex-wrap md:px-0 md:pb-0"
+          >
+            <Button
+              size="sm"
+              variant={filter === "all" ? "default" : "outline"}
+              aria-pressed={filter === "all"}
+              onClick={() => setFilter("all")}
+            >
+              Todos
+            </Button>
+            {Object.entries(statusConfig).map(([key, cfg]) => (
+              <Button
+                key={key}
+                size="sm"
+                variant={filter === key ? "default" : "outline"}
+                aria-pressed={filter === key}
+                onClick={() => setFilter(key)}
+              >
+                {cfg.label}
+              </Button>
+            ))}
+          </div>
+          <div className="relative md:w-72">
+            <label htmlFor="payments-search" className="sr-only">
+              Buscar pagos
+            </label>
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+            />
+            <Input
+              id="payments-search"
+              className="pl-9"
+              placeholder="Buscar por servicio, transacción o fecha..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+        </div>
+
+        {filtered.length === 0 ? (
+          <div className="border border-dashed border-input bg-card px-6 py-10 text-center">
+            <p className="text-[15px] text-foreground">No hay pagos registrados.</p>
+            <p className="mx-auto mt-1 max-w-[52ch] text-sm text-muted-foreground">
+              Marca una cita como completada y usa el botón Registrar pago
+              desde la sección Citas.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto bg-card">
+            <table className="w-full min-w-[760px] text-sm">
+              <caption className="sr-only">
+                {filtered.length} pagos{filter !== "all" ? `, filtrados por ${statusConfig[filter]?.label ?? filter}` : ""}
+              </caption>
+              <thead>
+                <tr className="border-b border-foreground text-left text-xs text-muted-foreground">
+                  <th scope="col" className="px-4 py-2.5 font-normal">Servicio</th>
+                  <th scope="col" className="px-4 py-2.5 text-right font-normal">Fecha</th>
+                  <th scope="col" className="px-4 py-2.5 text-right font-normal">Monto</th>
+                  <th scope="col" className="px-4 py-2.5 font-normal">Tipo</th>
+                  <th scope="col" className="px-4 py-2.5 font-normal">Método</th>
+                  <th scope="col" className="px-4 py-2.5 font-normal">Estado</th>
+                  <th scope="col" className="px-4 py-2.5 font-normal">Referencia</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((p) => {
+                  const st = statusConfig[p.status];
+                  return (
+                    <tr key={p.id} className="border-b border-border last:border-0">
+                      <td className="max-w-[16rem] truncate px-4 py-3 font-semibold text-foreground">
+                        {p.appointments?.services?.name ?? <span className="text-muted-foreground">—</span>}
                       </td>
-                      <td className="py-3 pr-4 text-muted-foreground">
-                        {format(new Date(p.created_at), "d 'de' MMMM, yyyy", {
-                          locale: es,
-                        })}
+                      <td className="whitespace-nowrap px-4 py-3 text-right text-muted-foreground tabular">
+                        {format(new Date(p.created_at), "dd/MM/yyyy")}
                       </td>
-                      <td className="py-3 pr-4 font-semibold text-foreground">
-                        {Number(p.amount).toFixed(2)} {p.currency}
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-semibold text-foreground tabular">
+                        {formatMoney(p.amount, p.currency)}
                       </td>
-                      <td className="py-3 pr-4">
+                      <td className="whitespace-nowrap px-4 py-3">
                         {p.is_deposit ? (
-                          <Badge className="bg-blue-100 text-blue-700">Depósito</Badge>
+                          <Badge variant="outline" className="border-foreground text-foreground">
+                            Depósito
+                          </Badge>
                         ) : (
-                          <span className="text-muted-foreground text-xs">Pago completo</span>
+                          <span className="text-muted-foreground">Pago completo</span>
                         )}
                       </td>
-                      <td className="py-3 pr-4 text-muted-foreground">
+                      <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">
                         {methodLabel[p.method] ?? p.method}
                       </td>
-                      <td className="py-3 pr-4">
-                        <Badge className={statusConfig[p.status]?.className}>
-                          {statusConfig[p.status]?.label ?? p.status}
-                        </Badge>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <span className={`inline-flex items-center gap-1.5 ${st?.text ?? "text-foreground"}`}>
+                          <span aria-hidden="true" className={`size-2 flex-none ${st?.dot ?? "bg-muted-foreground"}`} />
+                          {st?.label ?? p.status}
+                        </span>
                       </td>
-                      <td className="py-3 text-xs text-muted-foreground">
-                        {p.paypal_transaction_id
-                          ? p.paypal_transaction_id
-                          : "—"}
+                      <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
+                        {p.paypal_transaction_id ? (
+                          <span title={p.paypal_transaction_id} className="block max-w-[10rem] truncate">
+                            {p.paypal_transaction_id}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 }

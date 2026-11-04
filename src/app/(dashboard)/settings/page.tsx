@@ -39,12 +39,12 @@ export default async function SettingsPage() {
   const plan = await getActiveBusinessPlan(supabase, business.id);
 
   return (
-    <div>
+    <div className="mx-auto max-w-6xl">
       <div className="mb-6">
         <h1 className="font-display text-5xl md:text-6xl text-foreground">Configuración</h1>
-        <p className="text-sm text-muted-foreground">Datos del negocio, horarios y métodos de pago</p>
+        <p className="mt-2 text-sm text-muted-foreground">Datos del negocio, horarios y métodos de pago</p>
       </div>
-      <div className="space-y-6">
+      <div className="space-y-10">
         <BusinessSettings business={business} />
         <PaymentMethodsManager
           businessId={business.id}

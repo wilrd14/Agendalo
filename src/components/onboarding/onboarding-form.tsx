@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
 import { ChevronLeft, ChevronRight, Check } from "lucide-react";
 
@@ -156,47 +155,58 @@ export default function OnboardingForm({
     }
   };
 
+  const STEPS = ["Tu negocio", "Horarios y enlace", "Revisar"];
+  const activeDays = DAYS.filter((d) => days[d.value]?.active);
+
   return (
-    <div className="max-w-2xl mx-auto">
-      <div className="text-center mb-8">
-        <h1 className="text-2xl font-bold text-foreground">Crea tu negocio</h1>
-        <p className="text-muted-foreground">
-          Configura tu negocio para comenzar a recibir reservas
+    <div className="mx-auto max-w-2xl">
+      <div className="mb-8">
+        <h1 className="font-display text-5xl text-foreground md:text-6xl">
+          Crea tu negocio
+        </h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Tres pasos y tu página de reservas queda lista para compartir.
         </p>
       </div>
 
-      {/* Step indicator */}
-      <div className="flex items-center justify-center gap-2 mb-8">
-        {[1, 2, 3].map((n) => (
-          <div key={n} className="flex items-center gap-2">
-            <div
-              className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold ${
-                step >= n ? "bg-primary text-white" : "bg-muted text-muted-foreground"
-              }`}
-            >
-              {step > n ? <Check className="h-4 w-4" /> : n}
-            </div>
-            {n < 3 && (
-              <div
-                className={`w-12 h-0.5 ${
-                  step > n ? "bg-primary" : "bg-muted"
-                }`}
+      {/* Indicador de pasos */}
+      <ol aria-label="Pasos" className="mb-8 grid grid-cols-3 gap-2">
+        {STEPS.map((label, idx) => {
+          const n = idx + 1;
+          const done = step > n;
+          const current = step === n;
+          return (
+            <li key={label} aria-current={current ? "step" : undefined} className="min-w-0">
+              <span
+                aria-hidden="true"
+                className={`block h-1.5 ${step >= n ? "bg-foreground" : "bg-tone-2"}`}
               />
-            )}
-          </div>
-        ))}
-      </div>
+              <span
+                className={`mt-2 flex items-center gap-1.5 text-xs sm:text-sm ${
+                  current ? "font-semibold text-foreground" : "text-muted-foreground"
+                }`}
+              >
+                <span className="tabular">
+                  {done ? <Check aria-hidden="true" className="h-3.5 w-3.5" /> : n}
+                </span>
+                <span className="truncate">{label}</span>
+                {done && <span className="sr-only">(completado)</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
 
-      {/* Step 1: Business info */}
+      {/* Paso 1: datos del negocio */}
       {step === 1 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Datos del negocio</CardTitle>
-            <CardDescription>
-              Esta información aparecerá en tu página pública.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
+        <section aria-labelledby="ob-step-1" className="bg-card p-4 sm:p-6">
+          <h2 id="ob-step-1" className="text-lg font-bold text-foreground">
+            Datos del negocio
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Esta información aparecerá en tu página pública.
+          </p>
+          <div className="mt-6 space-y-5">
             <div className="space-y-2">
               <Label htmlFor="name">Nombre del negocio *</Label>
               <Input
@@ -204,6 +214,7 @@ export default function OnboardingForm({
                 value={name}
                 onChange={(e) => handleNameChange(e.target.value)}
                 placeholder="Ej: Barbería El Corte"
+                autoComplete="organization"
                 required
               />
             </div>
@@ -217,175 +228,190 @@ export default function OnboardingForm({
                 rows={3}
               />
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="phone">Teléfono de contacto *</Label>
-              <Input
-                id="phone"
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+1 809 000 0000"
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="address">Dirección (opcional)</Label>
-              <Input
-                id="address"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="Dirección de tu negocio"
-              />
-            </div>
-          </CardContent>
-          <div className="flex justify-end p-6">
-            <Button
-              disabled={!name || !phone}
-              onClick={() => setStep(2)}
-            >
-              Continuar <ChevronRight className="ml-2 h-4 w-4" />
-            </Button>
-          </div>
-        </Card>
-      )}
-
-      {/* Step 2: Availability */}
-      {step === 2 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Horarios de atención</CardTitle>
-            <CardDescription>
-              Selecciona los días y horas en que atiendes. Estos definen la
-              disponibilidad para tus clientes.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {DAYS.map((d) => (
-              <div
-                key={d.value}
-                className="flex items-center gap-4 p-3 bg-muted rounded-md"
-              >
-                <input
-                  type="checkbox"
-                  checked={days[d.value]?.active}
-                  onChange={() => toggleDay(d.value)}
-                  className="h-4 w-4"
-                />
-                <span className="w-24 font-medium text-foreground/80">
-                  {d.label}
-                </span>
-                <div className="flex items-center gap-2 flex-1">
-                  <Input
-                    type="time"
-                    value={days[d.value]?.start}
-                    onChange={(e) =>
-                      updateDayTime(d.value, "start", e.target.value)
-                    }
-                    disabled={!days[d.value]?.active}
-                    className="w-32"
-                  />
-                  <span className="text-muted-foreground">a</span>
-                  <Input
-                    type="time"
-                    value={days[d.value]?.end}
-                    onChange={(e) =>
-                      updateDayTime(d.value, "end", e.target.value)
-                    }
-                    disabled={!days[d.value]?.active}
-                    className="w-32"
-                  />
-                </div>
-              </div>
-            ))}
-            <div>
-              <Label className="mb-2 block">Tu URL pública</Label>
-              <div className="flex items-center gap-2">
-                <span className="text-muted-foreground">{SITE_HOST}/</span>
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="phone">Teléfono de contacto *</Label>
                 <Input
-                  value={slug}
-                  onChange={(e) => setSlug(slugify(e.target.value))}
-                  placeholder="mi-negocio"
-                  className="flex-1"
+                  id="phone"
+                  type="tel"
+                  autoComplete="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+1 809 000 0000"
+                  required
                 />
               </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Esta URL es la que compartirás con tus clientes para que
-                reserven.
-              </p>
+              <div className="space-y-2">
+                <Label htmlFor="address">Dirección (opcional)</Label>
+                <Input
+                  id="address"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="Dirección de tu negocio"
+                />
+              </div>
             </div>
-          </CardContent>
-          <div className="flex justify-between p-6">
-            <Button variant="ghost" onClick={() => setStep(1)}>
-              <ChevronLeft className="mr-2 h-4 w-4" /> Atrás
-            </Button>
-            <Button
-              disabled={!slug}
-              onClick={() => setStep(3)}
-            >
-              Revisar <ChevronRight className="ml-2 h-4 w-4" />
+          </div>
+          <div className="mt-6 flex justify-end border-t border-border pt-5">
+            <Button disabled={!name || !phone} onClick={() => setStep(2)}>
+              Continuar <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
-        </Card>
+        </section>
       )}
 
-      {/* Step 3: Review & confirm */}
+      {/* Paso 2: horarios y enlace */}
+      {step === 2 && (
+        <section aria-labelledby="ob-step-2" className="bg-card p-4 sm:p-6">
+          <h2 id="ob-step-2" className="text-lg font-bold text-foreground">
+            Horarios de atención
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Marca los días y horas en que atiendes. Tus clientes solo podrán
+            reservar dentro de estos horarios.
+          </p>
+          <ul className="mt-4 divide-y divide-border">
+            {DAYS.map((d) => {
+              const state = days[d.value];
+              const checkboxId = `ob-day-${d.value}`;
+              return (
+                <li
+                  key={d.value}
+                  className="grid grid-cols-[minmax(0,1fr)] items-center gap-x-4 gap-y-2 py-3 sm:grid-cols-[9rem_minmax(0,1fr)]"
+                >
+                  <label htmlFor={checkboxId} className="flex cursor-pointer items-center gap-3">
+                    <input
+                      id={checkboxId}
+                      type="checkbox"
+                      checked={state?.active}
+                      onChange={() => toggleDay(d.value)}
+                      className="size-4 shrink-0 accent-primary"
+                    />
+                    <span
+                      className={`font-semibold ${state?.active ? "text-foreground" : "text-muted-foreground"}`}
+                    >
+                      {d.label}
+                    </span>
+                  </label>
+                  {state?.active ? (
+                    <div className="flex flex-wrap items-center gap-2 pl-7 sm:pl-0">
+                      <Input
+                        type="time"
+                        aria-label={`${d.label}, desde`}
+                        value={state.start}
+                        onChange={(e) => updateDayTime(d.value, "start", e.target.value)}
+                        className="w-32 tabular"
+                      />
+                      <span aria-hidden="true" className="text-muted-foreground">a</span>
+                      <Input
+                        type="time"
+                        aria-label={`${d.label}, hasta`}
+                        value={state.end}
+                        onChange={(e) => updateDayTime(d.value, "end", e.target.value)}
+                        className="w-32 tabular"
+                      />
+                    </div>
+                  ) : (
+                    <p className="pl-7 text-sm text-muted-foreground sm:pl-0">Cerrado</p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="mt-6 space-y-2 border-t border-border pt-5">
+            <Label htmlFor="slug">Tu enlace público</Label>
+            <div className="flex items-stretch">
+              <span className="flex items-center border border-r-0 border-input bg-tone-1 px-3 text-sm text-muted-foreground">
+                {SITE_HOST}/
+              </span>
+              <Input
+                id="slug"
+                value={slug}
+                onChange={(e) => setSlug(slugify(e.target.value))}
+                placeholder="mi-negocio"
+                aria-describedby="slug-hint"
+                autoCapitalize="none"
+                spellCheck={false}
+                className="min-w-0 flex-1"
+              />
+            </div>
+            <p id="slug-hint" className="text-sm text-muted-foreground">
+              Es el enlace que compartirás con tus clientes para que reserven.
+            </p>
+          </div>
+
+          <div className="mt-6 flex justify-between gap-3 border-t border-border pt-5">
+            <Button variant="ghost" onClick={() => setStep(1)}>
+              <ChevronLeft className="h-4 w-4" /> Atrás
+            </Button>
+            <Button disabled={!slug} onClick={() => setStep(3)}>
+              Revisar <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {/* Paso 3: revisar y confirmar */}
       {step === 3 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Revisa tu configuración</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <p className="text-sm font-medium text-muted-foreground">Negocio</p>
-              <p className="font-medium text-foreground">{name}</p>
-              {description && (
-                <p className="text-sm text-muted-foreground">{description}</p>
-              )}
-              <p className="text-sm text-muted-foreground">📞 {phone}</p>
-              {address && (
-                <p className="text-sm text-muted-foreground">📍 {address}</p>
-              )}
+        <section aria-labelledby="ob-step-3" className="bg-card p-4 sm:p-6">
+          <h2 id="ob-step-3" className="text-lg font-bold text-foreground">
+            Revisa tu configuración
+          </h2>
+          <dl className="mt-4 divide-y divide-border">
+            <div className="grid gap-1 py-4 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-4">
+              <dt className="text-sm text-muted-foreground">Negocio</dt>
+              <dd className="min-w-0 space-y-1">
+                <p className="font-semibold text-foreground">{name}</p>
+                {description && (
+                  <p className="text-sm text-muted-foreground">{description}</p>
+                )}
+                <p className="text-sm text-muted-foreground tabular">Tel. {phone}</p>
+                {address && (
+                  <p className="text-sm text-muted-foreground">{address}</p>
+                )}
+              </dd>
             </div>
-            <div className="border-t pt-3">
-              <p className="text-sm font-medium text-muted-foreground mb-2">
-                URL pública
-              </p>
-              <p className="text-emerald-600 font-medium">
-                {SITE_HOST}/{slug}
-              </p>
+            <div className="grid gap-1 py-4 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-4">
+              <dt className="text-sm text-muted-foreground">Enlace público</dt>
+              <dd className="min-w-0 break-all font-semibold text-foreground">
+                <span className="marker">
+                  {SITE_HOST}/{slug}
+                </span>
+              </dd>
             </div>
-            <div className="border-t pt-3">
-              <p className="text-sm font-medium text-muted-foreground mb-2">
-                Horarios de atención
-              </p>
-              <div className="space-y-1">
-                {DAYS.filter((d) => days[d.value]?.active).map((d) => (
-                  <p key={d.value} className="text-sm text-foreground/80">
-                    {d.label}: {days[d.value].start} - {days[d.value].end}
-                  </p>
-                ))}
-                {DAYS.filter((d) => days[d.value]?.active).length === 0 && (
-                  <p className="text-sm text-amber-600">
-                    No has seleccionado ningún día. Tus clientes no podrán
-                    reservar.
+            <div className="grid gap-1 py-4 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-4">
+              <dt className="text-sm text-muted-foreground">Horarios</dt>
+              <dd className="min-w-0">
+                {activeDays.length > 0 ? (
+                  <ul className="space-y-1">
+                    {activeDays.map((d) => (
+                      <li key={d.value} className="flex gap-3 text-sm text-foreground">
+                        <span className="w-24 shrink-0">{d.label}</span>
+                        <span className="tabular">
+                          {days[d.value].start} a {days[d.value].end}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p role="status" className="border-l-2 border-destructive pl-3 text-sm text-foreground">
+                    No has marcado ningún día. Tus clientes no podrán reservar
+                    hasta que agregues un horario.
                   </p>
                 )}
-              </div>
+              </dd>
             </div>
-          </CardContent>
-          <div className="flex justify-between p-6">
+          </dl>
+          <div className="mt-2 flex justify-between gap-3 border-t border-border pt-5">
             <Button variant="ghost" onClick={() => setStep(2)}>
-              <ChevronLeft className="mr-2 h-4 w-4" /> Atrás
+              <ChevronLeft className="h-4 w-4" /> Atrás
             </Button>
-            <Button
-              onClick={handleSubmit}
-              disabled={loading}
-              className="bg-primary hover:bg-primary/90"
-            >
+            <Button size="lg" onClick={handleSubmit} disabled={loading}>
               {loading ? "Creando..." : "Crear negocio"}
             </Button>
           </div>
-        </Card>
+        </section>
       )}
     </div>
   );

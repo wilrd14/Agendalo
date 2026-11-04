@@ -25,10 +25,10 @@ export default async function BillingPage() {
   }
 
   return (
-    <div>
+    <div className="mx-auto max-w-6xl">
       <div className="mb-6">
         <h1 className="font-display text-5xl md:text-6xl text-foreground">Facturación</h1>
-        <p className="text-sm text-muted-foreground">
+        <p className="mt-2 text-sm text-muted-foreground">
           Gestiona tu suscripción y planes de {business.name}
         </p>
       </div>

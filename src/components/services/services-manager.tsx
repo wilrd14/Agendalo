@@ -15,9 +15,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Card, CardContent } from "@/components/ui/card";
+import { formatMoney } from "@/lib/money";
 import { toast } from "sonner";
-import { Pencil, Trash2, Plus } from "lucide-react";
+import { Pencil, Trash2, Plus, Eye, EyeOff } from "lucide-react";
 import ImageUpload from "@/components/ui/image-upload";
 
 interface Service {
@@ -106,6 +106,7 @@ export default function ServicesManager({
                   description: form.description || null,
                   duration_minutes: form.duration_minutes,
                   price: form.price,
+                  image_url: form.image_url,
                 }
               : s
           )
@@ -181,95 +182,143 @@ export default function ServicesManager({
     }
   };
 
+  const visibleCount = services.filter((s) => s.is_active).length;
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <h2 className="text-xl font-bold text-foreground">Tus servicios</h2>
-        <Button onClick={openCreate} className="bg-primary hover:bg-primary/90">
-          <Plus className="mr-2 h-4 w-4" /> Nuevo servicio
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <p className="text-sm text-muted-foreground tabular">
+          {services.length === 0
+            ? "Sin servicios todavía"
+            : `${services.length} ${services.length === 1 ? "servicio" : "servicios"} · ${visibleCount} ${visibleCount === 1 ? "visible" : "visibles"} en tu página`}
+        </p>
+        <Button onClick={openCreate}>
+          <Plus className="h-4 w-4" /> Nuevo servicio
         </Button>
       </div>
 
       {services.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center space-y-4">
-            <p className="text-muted-foreground">
-              Aún no tienes servicios. Crea el primero para que tus clientes
-              puedan reservar.
-            </p>
-            <Button onClick={openCreate} variant="outline">
-              <Plus className="mr-2 h-4 w-4" /> Crear servicio
-            </Button>
-          </CardContent>
-        </Card>
+        <div className="border border-dashed border-input bg-card px-6 py-12 text-center">
+          <p className="mx-auto max-w-[44ch] text-[15px] text-muted-foreground">
+            Aún no tienes servicios. Crea el primero para que tus clientes
+            puedan reservar.
+          </p>
+          <Button onClick={openCreate} variant="outline" className="mt-5">
+            <Plus className="h-4 w-4" /> Crear servicio
+          </Button>
+        </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {services.map((service) => (
-            <Card key={service.id} className="overflow-hidden">
-              <CardContent className="p-4">
-                <div className="flex items-start justify-between mb-2">
-                  <div>
-                    <h3 className="font-medium text-foreground">{service.name}</h3>
+        <div className="bg-card">
+          <div
+            aria-hidden="true"
+            className="hidden md:grid grid-cols-[minmax(0,1fr)_7rem_9rem_7.5rem] gap-4 border-b border-foreground px-4 py-2 text-xs text-muted-foreground"
+          >
+            <span>Servicio</span>
+            <span className="text-right">Duración</span>
+            <span className="text-right">Precio</span>
+            <span className="text-right">Acciones</span>
+          </div>
+          <ul aria-label="Servicios">
+            {services.map((service) => (
+              <li
+                key={service.id}
+                className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-b border-border px-4 py-3 last:border-b-0 md:grid-cols-[minmax(0,1fr)_7rem_9rem_7.5rem] ${
+                  service.is_active ? "" : "bg-tone-1/60"
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  {service.image_url && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={service.image_url}
+                      alt=""
+                      className="hidden size-10 shrink-0 object-cover sm:block"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <h3
+                        className={`truncate font-semibold ${
+                          service.is_active ? "text-foreground" : "text-muted-foreground"
+                        }`}
+                      >
+                        {service.name}
+                      </h3>
+                      {!service.is_active && (
+                        <Badge variant="outline" className="flex-none border-input text-muted-foreground">
+                          Oculto
+                        </Badge>
+                      )}
+                    </div>
                     {service.description && (
-                      <p className="text-sm text-muted-foreground line-clamp-2">
+                      <p className="line-clamp-1 text-sm text-muted-foreground">
                         {service.description}
                       </p>
                     )}
                   </div>
-                  {!service.is_active && (
-                    <Badge variant="secondary">Oculto</Badge>
-                  )}
                 </div>
-                <div className="flex items-center justify-between mt-4">
-                  <div className="text-sm">
-                    <span className="text-muted-foreground">Duración: </span>
-                    <span className="font-medium">
-                      {service.duration_minutes} min
-                    </span>
-                    <br />
-                    <span className="text-muted-foreground">Precio: </span>
-                    <span className="font-bold text-emerald-600">
-                      ${Number(service.price).toLocaleString("es-DO")}{" "}
-                      {service.currency}
-                    </span>
+
+                {/* Móvil: precio y duración a la derecha del nombre */}
+                <div className="text-right tabular md:hidden">
+                  <div className="font-semibold">
+                    {formatMoney(service.price, service.currency)}
                   </div>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      title={service.is_active ? "Ocultar" : "Mostrar"}
-                      onClick={() => handleToggleActive(service)}
-                    >
-                      {service.is_active ? "👁️" : "🚫"}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      title="Editar"
-                      onClick={() => openEdit(service)}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      title="Eliminar"
-                      onClick={() => handleDelete(service)}
-                    >
-                      <Trash2 className="h-4 w-4 text-red-500" />
-                    </Button>
+                  <div className="text-sm text-muted-foreground">
+                    {service.duration_minutes} min
                   </div>
                 </div>
-              </CardContent>
-            </Card>
-          ))}
+
+                <div className="hidden text-right text-sm text-muted-foreground tabular md:block">
+                  {service.duration_minutes} min
+                </div>
+                <div className="hidden text-right font-semibold tabular md:block">
+                  {formatMoney(service.price, service.currency)}
+                </div>
+
+                <div className="col-span-2 -mr-2 flex items-center justify-end gap-0.5 md:col-span-1">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title={service.is_active ? "Ocultar" : "Mostrar"}
+                    aria-label={`${service.is_active ? "Ocultar" : "Mostrar"} ${service.name}`}
+                    onClick={() => handleToggleActive(service)}
+                  >
+                    {service.is_active ? (
+                      <Eye className="h-4 w-4" />
+                    ) : (
+                      <EyeOff className="h-4 w-4" />
+                    )}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title="Editar"
+                    aria-label={`Editar ${service.name}`}
+                    onClick={() => openEdit(service)}
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title="Eliminar"
+                    aria-label={`Eliminar ${service.name}`}
+                    onClick={() => handleDelete(service)}
+                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>
+            <DialogTitle className="font-display text-3xl">
               {editing ? "Editar servicio" : "Nuevo servicio"}
             </DialogTitle>
             <DialogDescription>
@@ -301,8 +350,12 @@ export default function ServicesManager({
                   setForm({ ...form, description: e.target.value })
                 }
                 placeholder="Describe el servicio"
+                aria-describedby="svc-desc-hint"
                 rows={2}
               />
+              <p id="svc-desc-hint" className="text-sm text-muted-foreground">
+                Aparece debajo del nombre en tu página de reservas.
+              </p>
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
@@ -310,9 +363,13 @@ export default function ServicesManager({
                 <Input
                   id="svc-duration"
                   type="number"
+                  inputMode="numeric"
                   min={5}
                   step={5}
+                  className="tabular"
                   value={form.duration_minutes}
+                  aria-describedby="svc-duration-hint"
+                  aria-invalid={form.duration_minutes < 5 ? true : undefined}
                   onChange={(e) =>
                     setForm({
                       ...form,
@@ -320,15 +377,21 @@ export default function ServicesManager({
                     })
                   }
                 />
+                <p id="svc-duration-hint" className="text-sm text-muted-foreground">
+                  Mínimo 5 minutos.
+                </p>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="svc-price">Precio ({businessCurrency}) *</Label>
                 <Input
                   id="svc-price"
                   type="number"
+                  inputMode="decimal"
                   min={0}
                   step={0.01}
+                  className="tabular"
                   value={form.price}
+                  aria-invalid={form.price < 0 ? true : undefined}
                   onChange={(e) =>
                     setForm({ ...form, price: Number(e.target.value) })
                   }
@@ -343,7 +406,6 @@ export default function ServicesManager({
             <Button
               onClick={handleSubmit}
               disabled={loading || !form.name || form.price < 0 || form.duration_minutes < 5}
-              className="bg-primary hover:bg-primary/90"
             >
               {loading ? "Guardando..." : editing ? "Guardar cambios" : "Crear"}
             </Button>

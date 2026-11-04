@@ -6,7 +6,12 @@ import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  AuthErrorMessage,
+  AuthHeading,
+  friendlyAuthError,
+  type FriendlyAuthError,
+} from "@/components/auth/auth-parts";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
@@ -14,7 +19,7 @@ export default function ResetPasswordPage() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FriendlyAuthError | null>(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -26,7 +31,10 @@ export default function ResetPasswordPage() {
         if (user?.email) {
           setReady(true);
         } else {
-          setError("El enlace no es válido o ha expirado. Solicita uno nuevo.");
+          setError({
+            message: "El enlace no es válido o ha expirado. Solicita uno nuevo.",
+            recovery: "reset",
+          });
         }
       });
     }, 300);
@@ -39,12 +47,12 @@ export default function ResetPasswordPage() {
     setError(null);
 
     if (password !== confirmPassword) {
-      setError("Las contraseñas no coinciden");
+      setError({ message: "Las contraseñas no coinciden" });
       setLoading(false);
       return;
     }
     if (password.length < 8) {
-      setError("La contraseña debe tener al menos 8 caracteres");
+      setError({ message: "La contraseña debe tener al menos 8 caracteres" });
       setLoading(false);
       return;
     }
@@ -52,7 +60,7 @@ export default function ResetPasswordPage() {
     const { error } = await supabase.auth.updateUser({ password });
 
     if (error) {
-      setError(error.message);
+      setError(friendlyAuthError(error.message));
       setLoading(false);
       return;
     }
@@ -62,51 +70,42 @@ export default function ResetPasswordPage() {
   };
 
   return (
-    <Card>
-      <CardHeader className="text-center">
-        <CardTitle className="text-2xl font-bold text-emerald-600">
-          Agendalo
-        </CardTitle>
-        <CardDescription>Establece tu nueva contraseña</CardDescription>
-      </CardHeader>
-      <form onSubmit={handleSubmit}>
-        <CardContent className="space-y-4">
-          {error && (
-            <div className="p-3 text-sm text-red-600 bg-red-50 rounded-md">
-              {error}
-            </div>
-          )}
-          <div className="space-y-2">
-            <Label htmlFor="password">Nueva contraseña</Label>
-            <Input
-              id="password"
-              type="password"
-              placeholder="Mínimo 8 caracteres"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              disabled={!ready}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="confirmPassword">Confirmar contraseña</Label>
-            <Input
-              id="confirmPassword"
-              type="password"
-              placeholder="Repite tu contraseña"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              required
-              disabled={!ready}
-            />
-          </div>
-        </CardContent>
-        <CardFooter>
-          <Button type="submit" className="w-full" disabled={loading || !ready}>
-            {loading ? "Guardando..." : "Guardar nueva contraseña"}
-          </Button>
-        </CardFooter>
+    <>
+      <AuthHeading title="Nueva contraseña" />
+      <form onSubmit={handleSubmit} className="space-y-5">
+        {error && <AuthErrorMessage id="reset-error" error={error} />}
+        <div className="space-y-2">
+          <Label htmlFor="password">Nueva contraseña</Label>
+          <Input
+            id="password"
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-describedby={error ? "reset-hint reset-error" : "reset-hint"}
+            required
+            disabled={!ready}
+          />
+          <p id="reset-hint" className="text-sm text-muted-foreground">
+            Mínimo 8 caracteres.
+          </p>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="confirmPassword">Confirmar contraseña</Label>
+          <Input
+            id="confirmPassword"
+            type="password"
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            required
+            disabled={!ready}
+          />
+        </div>
+        <Button type="submit" size="lg" className="w-full" disabled={loading || !ready}>
+          {loading ? "Guardando..." : "Guardar nueva contraseña"}
+        </Button>
       </form>
-    </Card>
+    </>
   );
 }

@@ -6,13 +6,19 @@ import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import Link from "next/link";
+import {
+  AuthErrorMessage,
+  AuthHeading,
+  AuthNotice,
+  AuthSwitch,
+  friendlyAuthError,
+  type FriendlyAuthError,
+} from "@/components/auth/auth-parts";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FriendlyAuthError | null>(null);
   const [sent, setSent] = useState(false);
   const router = useRouter();
   const supabase = createClient();
@@ -27,7 +33,7 @@ export default function ForgotPasswordPage() {
     });
 
     if (error) {
-      setError(error.message);
+      setError(friendlyAuthError(error.message));
       setLoading(false);
       return;
     }
@@ -38,72 +44,50 @@ export default function ForgotPasswordPage() {
 
   if (sent) {
     return (
-      <Card>
-        <CardHeader className="text-center">
-          <CardTitle className="text-2xl font-bold text-emerald-600">
-            Agendalo
-          </CardTitle>
-          <CardDescription>Verifica tu correo</CardDescription>
-        </CardHeader>
-        <CardContent className="text-center space-y-4">
-          <p className="text-gray-600">
+      <>
+        <AuthHeading title="Revisa tu correo" />
+        <div className="space-y-5">
+          <AuthNotice>
             Hemos enviado un enlace para restablecer tu contraseña a{" "}
-            <strong>{email}</strong>.
+            <strong className="break-all">{email}</strong>.
+          </AuthNotice>
+          <p className="text-[15px] text-muted-foreground">
+            El enlace vale por un tiempo limitado. Si no llega en unos minutos, mira en spam o pide otro.
           </p>
-          <p className="text-sm text-gray-500">
-            Revisa tu bandeja de entrada. El enlace es válido por un tiempo
-            limitado.
-          </p>
-          <Button onClick={() => router.push("/login")} className="w-full">
+          <Button onClick={() => router.push("/login")} size="lg" className="w-full">
             Volver a iniciar sesión
           </Button>
-        </CardContent>
-      </Card>
+        </div>
+      </>
     );
   }
 
   return (
-    <Card>
-      <CardHeader className="text-center">
-        <CardTitle className="text-2xl font-bold text-emerald-600">
-          Agendalo
-        </CardTitle>
-        <CardDescription>Recupera tu contraseña</CardDescription>
-      </CardHeader>
-      <form onSubmit={handleSubmit}>
-        <CardContent className="space-y-4">
-          {error && (
-            <div className="p-3 text-sm text-red-600 bg-red-50 rounded-md">
-              {error}
-            </div>
-          )}
-          <div className="space-y-2">
-            <Label htmlFor="email">Email</Label>
-            <Input
-              id="email"
-              type="email"
-              placeholder="tu@email.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-            />
-          </div>
-          <p className="text-xs text-gray-500">
+    <>
+      <AuthHeading title="Recupera tu contraseña" />
+      <form onSubmit={handleSubmit} className="space-y-5">
+        {error && <AuthErrorMessage id="forgot-error" error={error} />}
+        <div className="space-y-2">
+          <Label htmlFor="email">Email</Label>
+          <Input
+            id="email"
+            type="email"
+            autoComplete="email"
+            placeholder="tu@email.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            aria-describedby={error ? "forgot-hint forgot-error" : "forgot-hint"}
+            required
+          />
+          <p id="forgot-hint" className="text-sm text-muted-foreground">
             Te enviaremos un enlace para restablecer tu contraseña.
           </p>
-        </CardContent>
-        <CardFooter className="flex flex-col space-y-4">
-          <Button type="submit" className="w-full" disabled={loading}>
-            {loading ? "Enviando..." : "Enviar enlace de recuperación"}
-          </Button>
-          <div className="text-sm text-center text-gray-600">
-            ¿Recordaste tu contraseña?{" "}
-            <Link href="/login" className="text-emerald-600 hover:underline">
-              Inicia sesión
-            </Link>
-          </div>
-        </CardFooter>
+        </div>
+        <Button type="submit" size="lg" className="w-full" disabled={loading}>
+          {loading ? "Enviando..." : "Enviar enlace de recuperación"}
+        </Button>
       </form>
-    </Card>
+      <AuthSwitch question="¿Recordaste tu contraseña?" href="/login" label="Inicia sesión" />
+    </>
   );
 }

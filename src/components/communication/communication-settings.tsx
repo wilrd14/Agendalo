@@ -7,15 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { ProTag, SettingsSection } from "@/components/settings/settings-section";
 import { toast } from "sonner";
-import { Save, Lock, MessageCircle } from "lucide-react";
+import { Save } from "lucide-react";
 import { DEFAULT_REMINDER_TEMPLATE, renderReminderTemplate } from "@/lib/twilio/send-message";
 import type { BusinessPlan } from "@/lib/plans";
 
@@ -68,76 +62,75 @@ export default function CommunicationSettings({
     }
   };
 
+  const variables = ["{{cliente}}", "{{negocio}}", "{{servicio}}", "{{fecha}}", "{{hora}}"];
+
   return (
-    <Card>
-      <CardHeader>
+    <SettingsSection
+      id="communication"
+      title="Recordatorios por SMS"
+      description="Además del email, avisa a tus clientes 24 h antes de su cita por mensaje de texto."
+      aside={!isPro ? <ProTag /> : undefined}
+    >
+      {!isPro && (
+        <p className="text-sm text-muted-foreground">
+          Los recordatorios por SMS son una función del plan Pro.{" "}
+          <Link href="/billing" className="font-semibold text-foreground underline">
+            Ver plan Pro
+          </Link>
+        </p>
+      )}
+
+      <div className={`space-y-5 ${!isPro ? "opacity-60" : ""}`} aria-disabled={!isPro || undefined}>
         <div className="flex items-center justify-between gap-4">
           <div>
-            <CardTitle className="flex items-center gap-2">
-              <MessageCircle className="h-4 w-4 text-primary" />
-              Recordatorios por SMS
-            </CardTitle>
-            <CardDescription>
-              Además del email, avisa a tus clientes 24h antes de su cita por mensaje de texto.
-            </CardDescription>
+            <Label htmlFor="sms-toggle">Recordatorio por SMS</Label>
+            <p id="sms-toggle-hint" className="mt-1 text-sm text-muted-foreground">
+              Se envía al número del cliente registrado en la cita.
+            </p>
           </div>
-          {!isPro && (
-            <span className="flex items-center gap-1 text-xs font-medium text-muted-foreground bg-muted px-2.5 py-1 rounded-full shrink-0">
-              <Lock className="h-3 w-3" /> Plan Pro
-            </span>
-          )}
+          <Switch
+            id="sms-toggle"
+            aria-describedby="sms-toggle-hint"
+            checked={smsEnabled}
+            onCheckedChange={setSmsEnabled}
+            disabled={!isPro}
+          />
         </div>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        {!isPro && (
-          <div className="rounded-md border border-accent bg-accent/40 px-4 py-3 flex items-center justify-between gap-4 flex-wrap">
-            <p className="text-sm text-accent-foreground">
-              Los recordatorios por SMS son una función del <span className="font-medium">plan Pro</span>.
-            </p>
-            <Link href="/billing">
-              <Button size="sm" variant="secondary">Ver plan Pro</Button>
-            </Link>
-          </div>
-        )}
 
-        <div className={`space-y-4 ${!isPro ? "opacity-50 pointer-events-none select-none" : ""}`}>
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <Label htmlFor="sms-toggle">Recordatorio por SMS</Label>
-              <p className="text-sm text-muted-foreground">Se envía al número del cliente registrado en la cita.</p>
-            </div>
-            <Switch id="sms-toggle" checked={smsEnabled} onCheckedChange={setSmsEnabled} disabled={!isPro} />
-          </div>
+        <div className="space-y-2">
+          <Label htmlFor="msg-template">Mensaje personalizado</Label>
+          <Textarea
+            id="msg-template"
+            value={template}
+            onChange={(e) => setTemplate(e.target.value)}
+            rows={3}
+            disabled={!isPro}
+            placeholder={DEFAULT_REMINDER_TEMPLATE}
+            aria-describedby="msg-template-vars"
+          />
+          <p id="msg-template-vars" className="text-sm text-muted-foreground">
+            Variables disponibles:{" "}
+            {variables.map((v, idx) => (
+              <span key={v}>
+                <code className="bg-tone-1 px-1 font-mono text-xs text-foreground">{v}</code>
+                {idx < variables.length - 1 ? " " : ""}
+              </span>
+            ))}
+          </p>
+        </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="msg-template">Mensaje personalizado</Label>
-            <Textarea
-              id="msg-template"
-              value={template}
-              onChange={(e) => setTemplate(e.target.value)}
-              rows={3}
-              disabled={!isPro}
-              placeholder={DEFAULT_REMINDER_TEMPLATE}
-            />
-            <p className="text-xs text-muted-foreground">
-              Variables disponibles: <code className="bg-muted px-1 rounded">{"{{cliente}}"}</code>{" "}
-              <code className="bg-muted px-1 rounded">{"{{negocio}}"}</code>{" "}
-              <code className="bg-muted px-1 rounded">{"{{servicio}}"}</code>{" "}
-              <code className="bg-muted px-1 rounded">{"{{fecha}}"}</code>{" "}
-              <code className="bg-muted px-1 rounded">{"{{hora}}"}</code>
-            </p>
-            <div className="rounded-md bg-muted px-3 py-2 text-sm text-foreground/80">
-              <span className="text-xs text-muted-foreground block mb-1">Vista previa</span>
-              {preview}
-            </div>
-          </div>
+        <figure className="border-l-2 border-foreground bg-tone-1 px-3 py-2.5">
+          <figcaption className="mb-1 text-xs text-muted-foreground">Vista previa</figcaption>
+          <p className="text-sm text-foreground">{preview}</p>
+        </figure>
 
+        <div className="border-t border-border pt-5">
           <Button onClick={handleSave} disabled={loading || !isPro}>
-            <Save className="mr-1.5 h-4 w-4" />
+            <Save className="h-4 w-4" />
             {loading ? "Guardando..." : "Guardar preferencias"}
           </Button>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsSection>
   );
 }

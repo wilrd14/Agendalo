@@ -6,9 +6,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { SettingsSection } from "@/components/settings/settings-section";
+import { SITE_HOST } from "@/lib/utils";
 import { toast } from "sonner";
-import { Save, Link as LinkIcon } from "lucide-react";
+import { Save, Copy, Link as LinkIcon } from "lucide-react";
 import ImageUpload from "@/components/ui/image-upload";
 
 interface Business {
@@ -78,63 +79,74 @@ export default function BusinessSettings({
     }
   };
 
-  return (
-    <div className="space-y-6">
-      {/* Public page info */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Tu página pública</CardTitle>
-          <CardDescription>
-            Comparte esta URL con tus clientes para que reserven.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="flex items-center gap-2 p-3 bg-muted rounded-md">
-            <LinkIcon className="h-4 w-4 text-muted-foreground" />
-            <a
-              href={publicPage}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-emerald-600 font-medium hover:underline"
-            >
-              {publicPage}
-            </a>
-          </div>
-        </CardContent>
-      </Card>
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(
+        `${window.location.origin}/${business.slug}`
+      );
+      toast.success("Enlace copiado");
+    } catch {
+      toast.error("No se pudo copiar el enlace");
+    }
+  };
 
-      {/* Business info form */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Información del negocio</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <ImageUpload
-            businessId={business.id}
-            value={form.logo_url}
-            label="Logo del negocio"
-            aspect="aspect-square"
-            onChange={(url) => setForm({ ...form, logo_url: url })}
+  return (
+    <>
+      <SettingsSection
+        id="public-page"
+        title="Tu página pública"
+        description="Comparte esta URL con tus clientes para que reserven."
+      >
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-stretch sm:gap-0">
+          <a
+            href={publicPage}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex min-w-0 flex-1 items-center gap-2 border border-input bg-paper px-3 py-2.5 font-semibold text-foreground hover:bg-tone-1"
+          >
+            <LinkIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
+            <span className="truncate">
+              {SITE_HOST}/{business.slug}
+            </span>
+          </a>
+          <Button variant="ink" onClick={copyLink} className="h-auto min-h-10 sm:border-l-0">
+            <Copy className="h-4 w-4" /> Copiar enlace
+          </Button>
+        </div>
+      </SettingsSection>
+
+      <SettingsSection
+        id="business-info"
+        title="Información del negocio"
+        description="Lo que tus clientes ven en tu página de reservas."
+      >
+        <ImageUpload
+          businessId={business.id}
+          value={form.logo_url}
+          label="Logo del negocio"
+          aspect="aspect-square"
+          onChange={(url) => setForm({ ...form, logo_url: url })}
+        />
+        <div className="space-y-2">
+          <Label htmlFor="b-name">Nombre</Label>
+          <Input
+            id="b-name"
+            value={form.name}
+            onChange={(e) => setForm({ ...form, name: e.target.value })}
           />
-          <div className="space-y-2">
-            <Label htmlFor="b-name">Nombre</Label>
-            <Input
-              id="b-name"
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="b-desc">Descripción</Label>
-            <Textarea
-              id="b-desc"
-              value={form.description}
-              onChange={(e) =>
-                setForm({ ...form, description: e.target.value })
-              }
-              rows={3}
-            />
-          </div>
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor="b-desc">Descripción</Label>
+          <Textarea
+            id="b-desc"
+            value={form.description}
+            onChange={(e) =>
+              setForm({ ...form, description: e.target.value })
+            }
+            rows={3}
+          />
+        </div>
+        <div className="grid gap-5 sm:grid-cols-2">
           <div className="space-y-2">
             <Label htmlFor="b-phone">Teléfono</Label>
             <Input
@@ -154,24 +166,33 @@ export default function BusinessSettings({
               }
             />
           </div>
-          <div className="grid grid-cols-2 gap-4">
+        </div>
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">Colores de tu página</legend>
+          <p id="b-colors-hint" className="text-sm text-muted-foreground">
+            Se usan en tu página pública de reservas.
+          </p>
+          <div className="grid gap-4 pt-1 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="b-primary">Color principal</Label>
               <div className="flex items-center gap-2">
                 <input
                   type="color"
+                  aria-label="Elegir color principal"
                   value={form.primary_color}
                   onChange={(e) =>
                     setForm({ ...form, primary_color: e.target.value })
                   }
-                  className="h-9 w-14 cursor-pointer rounded border"
+                  className="h-10 w-12 shrink-0 cursor-pointer border border-input bg-card p-1"
                 />
                 <Input
+                  id="b-primary"
                   value={form.primary_color}
+                  aria-describedby="b-colors-hint"
                   onChange={(e) =>
                     setForm({ ...form, primary_color: e.target.value })
                   }
-                  className="flex-1"
+                  className="flex-1 font-mono"
                 />
               </div>
             </div>
@@ -180,53 +201,56 @@ export default function BusinessSettings({
               <div className="flex items-center gap-2">
                 <input
                   type="color"
+                  aria-label="Elegir color secundario"
                   value={form.secondary_color}
                   onChange={(e) =>
                     setForm({ ...form, secondary_color: e.target.value })
                   }
-                  className="h-9 w-14 cursor-pointer rounded border"
+                  className="h-10 w-12 shrink-0 cursor-pointer border border-input bg-card p-1"
                 />
                 <Input
+                  id="b-secondary"
                   value={form.secondary_color}
+                  aria-describedby="b-colors-hint"
                   onChange={(e) =>
                     setForm({ ...form, secondary_color: e.target.value })
                   }
-                  className="flex-1"
+                  className="flex-1 font-mono"
                 />
               </div>
             </div>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="b-cancel">
-              Horas mínimas para cancelar una cita
-            </Label>
-            <Input
-              id="b-cancel"
-              type="number"
-              min={0}
-              value={form.cancellation_hours}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  cancellation_hours: Number(e.target.value),
-                })
-              }
-              className="w-32"
-            />
-            <p className="text-xs text-muted-foreground">
-              Los clientes solo podrán cancelar dentro de este período.
-            </p>
-          </div>
-          <Button
-            onClick={handleSave}
-            disabled={loading}
-            className="bg-primary hover:bg-primary/90"
-          >
-            <Save className="mr-2 h-4 w-4" />
+        </fieldset>
+        <div className="space-y-2">
+          <Label htmlFor="b-cancel">
+            Horas mínimas para cancelar una cita
+          </Label>
+          <Input
+            id="b-cancel"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            value={form.cancellation_hours}
+            aria-describedby="b-cancel-hint"
+            onChange={(e) =>
+              setForm({
+                ...form,
+                cancellation_hours: Number(e.target.value),
+              })
+            }
+            className="w-32 tabular"
+          />
+          <p id="b-cancel-hint" className="text-sm text-muted-foreground">
+            Los clientes solo podrán cancelar dentro de este período.
+          </p>
+        </div>
+        <div className="border-t border-border pt-5">
+          <Button onClick={handleSave} disabled={loading}>
+            <Save className="h-4 w-4" />
             {loading ? "Guardando..." : "Guardar cambios"}
           </Button>
-        </CardContent>
-      </Card>
-    </div>
+        </div>
+      </SettingsSection>
+    </>
   );
 }

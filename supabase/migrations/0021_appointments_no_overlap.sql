@@ -30,7 +30,7 @@
 
 -- btree_gist permite combinar la igualdad de business_id (uuid) con el solape
 -- de rangos (&&) en un mismo índice GiST.
-create extension if not exists btree_gist;
+create extension if not exists btree_gist with schema extensions;
 
 alter table public.appointments
   add constraint appointments_no_overlap

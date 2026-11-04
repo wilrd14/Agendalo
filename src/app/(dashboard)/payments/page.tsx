@@ -49,10 +49,10 @@ export default async function PaymentsPage() {
   };
 
   return (
-    <div>
+    <div className="mx-auto max-w-6xl">
       <div className="mb-6">
         <h1 className="font-display text-5xl md:text-6xl text-foreground">Pagos</h1>
-        <p className="text-sm text-muted-foreground">
+        <p className="mt-2 text-sm text-muted-foreground">
           Historial de pagos de {business.name}
         </p>
       </div>

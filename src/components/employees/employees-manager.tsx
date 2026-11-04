@@ -302,7 +302,7 @@ export default function EmployeesManager({
                     variant="ghost"
                     size="icon"
                     title={employee.is_active ? "Desactivar" : "Activar"}
-                    aria-label={employee.is_active ? "Desactivar" : "Activar"}
+                    aria-label={`${employee.is_active ? "Desactivar" : "Activar"} a ${employee.name}`}
                     onClick={() => handleToggleActive(employee)}
                   >
                     {employee.is_active ? (
@@ -315,7 +315,7 @@ export default function EmployeesManager({
                     variant="ghost"
                     size="icon"
                     title="Editar"
-                    aria-label="Editar"
+                    aria-label={`Editar a ${employee.name}`}
                     onClick={() => openEdit(employee)}
                   >
                     <Pencil className="h-4 w-4" />
@@ -324,7 +324,7 @@ export default function EmployeesManager({
                     variant="ghost"
                     size="icon"
                     title="Eliminar"
-                    aria-label="Eliminar"
+                    aria-label={`Eliminar a ${employee.name}`}
                     onClick={() => handleDelete(employee)}
                     className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                   >

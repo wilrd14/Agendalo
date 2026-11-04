@@ -2,6 +2,25 @@
 
 Sistema de Reservas SaaS (Next.js 16 + Supabase + Tailwind + shadcn/ui + TypeScript).
 
+## 4 de noviembre de 2026
+
+### Rediseño UI «Afiche de fiesta» — integradas todas las pantallas
+Rama `feat/rediseno-ui` (sin push).
+- **Integrado:** operación diaria (Inicio, Calendario, Citas, Clientes), reserva pública + confirmación tipo afiche + `/paypal-return` y `/paypal-cancel`, y Servicios, Empleados, Pagos, Facturación, Configuración, Horarios, SMS, Onboarding y acceso (login/registro/recuperar contraseña). Skeletons `loading.tsx` en cada pantalla del panel.
+- **Facturación con precios correctos:** Basic RD$5,000 (US$85 por PayPal) y Pro RD$10,000 (US$170). No quedan precios viejos ni «sin comisión» en `src/`.
+- **Bugs corregidos:** al editar un servicio se perdía `image_url`; en `/paypal-return` los enlaces usaban el id del negocio en vez del slug (404); `ics.ts` ahora cumple RFC 5545 (DTSTAMP en UTC, escapado de CR/CRLF, plegado por octetos UTF-8); pie público desalineado.
+- **Migración `0019_fix_appointments_employee_fk.sql`:** el repo creaba la FK `appointments.employee_id` hacia `users`; producción ya apunta a `employees` (no hay que aplicarla allí).
+- **Lint:** `.claude/**` ignorado (los worktrees de agentes daban 22k falsos errores).
+- **Tests:** 38 → 112 (ics, citas, pagos, servicios). `tsc`, `lint` y `vitest` en verde.
+- **Revisado en navegador (Playwright, 1440/390):** página del negocio, reserva paso 1, login, registro. Sin revisar: panel del dueño (requiere sesión), pasos 2-3 de la reserva y regreso de PayPal.
+
+**Pendiente:**
+1. Revisar el panel del dueño en navegador a 1440/390 con una cuenta de prueba.
+2. Pruebas manuales en sandbox (P1 en `PRIORIDADES-Agendalo.md`): reserva con depósito, regreso/cancelación de PayPal, suscripción Basic/Pro.
+3. Desactivar planes PayPal viejos de 10/20 USD en sandbox.
+4. DESIGN.md y revisión final; luego PR de `feat/rediseno-ui` a `master`.
+5. Menores: export CSV/PDF de Pagos muestra `1500.00 DOP` en vez de `RD$1,500.00`; `formatMoney` duplicado (overview vs `booking/money.ts` vs `lib/money.ts`); `/history` y `/cancelar/[token]` sin rediseñar; unificar el interruptor hecho a mano en Métodos de pago con `Switch`.
+
 ## 3 de noviembre de 2026
 
 ### Rediseño UI «Afiche de fiesta» — en progreso (pausado por límite de tokens)

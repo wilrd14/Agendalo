@@ -14,8 +14,18 @@ Rama `feat/rediseno-ui` (sin push).
 - **Tests:** 38 → 112 (ics, citas, pagos, servicios). `tsc`, `lint` y `vitest` en verde.
 - **Revisado en navegador (Playwright, 1440/390):** página del negocio, reserva paso 1, login, registro. Sin revisar: panel del dueño (requiere sesión), pasos 2-3 de la reserva y regreso de PayPal.
 
+### QA con Playwright y cuentas temporales
+Script `scripts/qa/qa.mjs` (seed/review/cleanup): dueño `qa-temp-*` con negocio, citas y pagos; capturas de las 9 pantallas del panel + onboarding + página pública a 1440/390; un subagente hizo de cliente reservando. Todo borrado al terminar (0 restos).
+- **Corregido:** Inicio mostraba «DOP 500» (ahora `formatMoney` de `lib/money`); error de hidratación en Configuración (enlace público con `window.location` en el estado inicial).
+- **Migración `0020_owners_can_view_their_clients.sql` — escrita, NO aplicada (requiere aprobación del dueño):** sin ella el dueño no ve nombres de clientes (todo sale «Cliente») y Clientes dice «Aún no tienes clientes» aunque haya citas.
+- **Bugs encontrados, ya existían en `master` (no del rediseño), sin corregir:**
+  - Alta: se aceptan dos reservas en el mismo horario (transferencia inserta directo desde el cliente sin validar); la reserva ofrece horas ya ocupadas y horas pasadas de hoy; elegir un empleado deja cero horas (busca `availability.employee_id` y los horarios del negocio lo tienen nulo); un cliente que ya tiene cuenta y no inició sesión no puede reservar (signUp de invitado + insert falla por RLS, solo dice «Error al reservar»).
+  - Media: email inválido no se valida en el formulario y el error sale en inglés; botones rosados sin aro de foco; cliente que inicia sesión cae en el onboarding de dueño; al cambiar a un servicio más largo se conserva una hora que ya no cabe.
+  - Baja: sin `maxLength`; no prellena datos con sesión; el toast tapa datos de transferencia en móvil; tira de días larga con teclado; el botón atrás del navegador sale del flujo.
+  - Colores por defecto del negocio (`#059669`/`#3B82F6`) son de la paleta vieja.
+
 **Pendiente:**
-1. Revisar el panel del dueño en navegador a 1440/390 con una cuenta de prueba.
+1. Aplicar la migración 0020 y corregir los bugs altos de la reserva (validación de disponibilidad en servidor + restricción en base de datos contra solapes).
 2. Pruebas manuales en sandbox (P1 en `PRIORIDADES-Agendalo.md`): reserva con depósito, regreso/cancelación de PayPal, suscripción Basic/Pro.
 3. Desactivar planes PayPal viejos de 10/20 USD en sandbox.
 4. DESIGN.md y revisión final; luego PR de `feat/rediseno-ui` a `master`.

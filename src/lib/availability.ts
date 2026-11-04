@@ -71,21 +71,30 @@ export function hasAvailabilityOnDay(
 }
 
 /**
- * Horas de inicio posibles dentro de las franjas, en saltos de la duración
- * del servicio (como hasta ahora). Un servicio que no cabe antes del cierre
- * de la franja no se ofrece. Resultado ordenado y sin duplicados.
+ * Cada cuántos minutos se ofrece una hora de inicio: 30 min, o 15 si el
+ * servicio dura menos de 30 (un Tinte de 90 min ofrece 9:00, 9:30, 10:00…).
+ */
+export function slotStepMinutes(durationMinutes: number): number {
+  return durationMinutes < 30 ? 15 : 30;
+}
+
+/**
+ * Horas de inicio posibles dentro de las franjas, cada `slotStepMinutes`
+ * desde la apertura de cada franja. Solo se ofrecen las horas en las que la
+ * cita completa cabe antes del cierre. Resultado ordenado y sin duplicados.
  */
 export function generateSlots(
   windows: AvailabilityWindow[],
-  durationMinutes: number
+  durationMinutes: number,
+  stepMinutes: number = slotStepMinutes(durationMinutes)
 ): string[] {
-  if (!(durationMinutes > 0)) return [];
+  if (!(durationMinutes > 0) || !(stepMinutes > 0)) return [];
   const slots = new Set<number>();
   for (const w of windows) {
     const start = toMinutes(w.start_time);
     const end = toMinutes(w.end_time);
     if (Number.isNaN(start) || Number.isNaN(end)) continue;
-    for (let t = start; t + durationMinutes <= end; t += durationMinutes) {
+    for (let t = start; t + durationMinutes <= end; t += stepMinutes) {
       slots.add(t);
     }
   }

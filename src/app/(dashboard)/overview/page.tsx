@@ -21,7 +21,7 @@ interface OverviewAppointment {
   employee_id: string | null;
   deposit_amount: number | null;
   deposit_status: string | null;
-  services: { name: string | null; price: number | null } | null;
+  services: { name: string | null; price: number | null; currency: string | null } | null;
   users: { full_name: string | null } | null;
 }
 
@@ -55,7 +55,7 @@ export default async function OverviewPage() {
     supabase
       .from("appointments")
       .select(
-        "id, date, start_time, end_time, status, employee_id, deposit_amount, deposit_status, services(name, price), users!appointments_client_id_fkey(full_name)"
+        "id, date, start_time, end_time, status, employee_id, deposit_amount, deposit_status, services(name, price, currency), users!appointments_client_id_fkey(full_name)"
       )
       .eq("business_id", business.id)
       .order("date", { ascending: true })
@@ -192,7 +192,7 @@ export default async function OverviewPage() {
                   <dt className="text-muted-foreground">Precio</dt>
                   <dd className="font-semibold tabular">
                     {next.services?.price != null
-                      ? formatMoney(Number(next.services.price), currency)
+                      ? formatMoney(Number(next.services.price), next.services.currency ?? currency)
                       : "—"}
                   </dd>
                 </div>

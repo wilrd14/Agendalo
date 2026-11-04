@@ -19,10 +19,13 @@ vi.mock("jspdf", () => ({
 }));
 vi.mock("jspdf-autotable", () => ({ autoTable: mockAutoTable }));
 
-import PaymentsList, { type PaymentRow, type PaymentStats } from "@/components/payments/payments-list";
+import PaymentsList, { type PaymentRow } from "@/components/payments/payments-list";
 
-function makePayment(id: string, overrides: Partial<PaymentRow> & { serviceName?: string | null } = {}): PaymentRow {
-  const { serviceName = `Servicio ${id}`, ...rest } = overrides;
+function makePayment(
+  id: string,
+  overrides: Partial<PaymentRow> & { serviceName?: string | null; clientName?: string } = {}
+): PaymentRow {
+  const { serviceName = `Servicio ${id}`, clientName = `Cliente ${id}`, ...rest } = overrides;
   return {
     id,
     amount: 1000,
@@ -36,22 +39,25 @@ function makePayment(id: string, overrides: Partial<PaymentRow> & { serviceName?
     appointments:
       serviceName === null
         ? null
-        : { start_time: "09:00", date: "2026-03-10", services: { name: serviceName } },
+        : {
+            start_time: "09:00:00",
+            date: "2026-03-10",
+            services: { name: serviceName },
+            users: { full_name: clientName },
+          },
     ...rest,
   };
 }
 
-const stats: PaymentStats = { total: 2750.5, completedCount: 3, pendingCount: 1, count: 4 };
-
 const payments: PaymentRow[] = [
-  makePayment("p1", { serviceName: "Corte", status: "completed", method: "paypal", paypal_transaction_id: "PAYID-ABC123", amount: 1500 }),
+  makePayment("p1", { serviceName: "Corte", clientName: "Ana Pérez", status: "completed", method: "paypal", paypal_transaction_id: "PAYID-ABC123", amount: 1500 }),
   makePayment("p2", { serviceName: "Barba", status: "pending", amount: 500, created_at: "2026-04-02T15:00:00.000Z" }),
   makePayment("p3", { serviceName: "Tinte", status: "failed", amount: 250 }),
   makePayment("p4", { serviceName: "Depósito tinte", status: "refunded", is_deposit: true, amount: 500.5 }),
 ];
 
 function renderList(plan: "basic" | "pro" | null = "pro", rows = payments) {
-  return render(<PaymentsList payments={rows} stats={stats} defaultCurrency="USD" plan={plan} />);
+  return render(<PaymentsList payments={rows} defaultCurrency="DOP" plan={plan} />);
 }
 
 const button = (name: RegExp) => screen.getByRole("button", { name });
@@ -92,19 +98,48 @@ describe("PaymentsList - métricas y listado", () => {
   /** Devuelve el valor (<dd>) asociado a una etiqueta (<dt>) de las métricas. */
   const metric = (label: string) => screen.getByText(label).closest("div")!.querySelector("dd")!;
 
-  it("muestra las métricas usando la moneda del primer pago", () => {
+  it("suma solo los pagos completados", () => {
     renderList();
-    expect(metric("Ingresos cobrados")).toHaveTextContent("RD$2,750.50");
-    expect(metric("Completados")).toHaveTextContent("3");
+    // p1 completado (1500); pendiente, fallido y reembolsado no cuentan
+    expect(metric("Ingresos cobrados")).toHaveTextContent("RD$1,500.00");
+    expect(metric("Ingresos cobrados")).not.toHaveTextContent("US$");
+    expect(metric("Completados")).toHaveTextContent("1");
     expect(metric("Pendientes")).toHaveTextContent("1");
     expect(metric("Registros")).toHaveTextContent("4");
   });
 
+  it("separa los ingresos por moneda en vez de sumar DOP y USD", () => {
+    renderList("pro", [
+      makePayment("d1", { amount: 800, currency: "DOP" }),
+      makePayment("u1", { amount: 8.33, currency: "USD", method: "paypal", is_deposit: true }),
+      makePayment("u2", { amount: 8.33, currency: "USD", method: "paypal", is_deposit: true }),
+      makePayment("u3", { amount: 50, currency: "USD", status: "refunded", is_deposit: true }),
+    ]);
+    const total = metric("Ingresos cobrados");
+    expect(total).toHaveTextContent("RD$800.00");
+    expect(total).toHaveTextContent("US$16.66");
+  });
+
   it("usa la moneda por defecto cuando no hay pagos y muestra el estado vacío", () => {
     renderList("pro", []);
-    expect(metric("Ingresos cobrados")).toHaveTextContent("US$2,750.50");
+    expect(metric("Ingresos cobrados")).toHaveTextContent("RD$0.00");
     expect(screen.getByText("No hay pagos registrados.")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("muestra el cliente, la fecha de la cita y el método Efectivo", () => {
+    renderList("pro", [makePayment("c1", { serviceName: "Uñas", clientName: "Lucía Mena", method: "cash" })]);
+    const row = within(screen.getByRole("table")).getByRole("row", { name: /uñas/i });
+    expect(within(row).getByText("Lucía Mena")).toBeInTheDocument();
+    expect(within(row).getByText(/10\/03\/2026 09:00/)).toBeInTheDocument();
+    expect(within(row).getByText("Efectivo")).toBeInTheDocument();
+  });
+
+  it("busca por nombre de cliente", () => {
+    renderList();
+    fireEvent.change(getSearchInput(), { target: { value: "ana pér" } });
+    expect(screen.getByText("Corte")).toBeInTheDocument();
+    expect(screen.queryByText("Barba")).not.toBeInTheDocument();
   });
 
   it("muestra cada pago con servicio, monto, tipo, método, estado y referencia", () => {
@@ -223,32 +258,54 @@ describe("PaymentsList - exportar CSV", () => {
     expect(anchor.download).toMatch(/^agendalo-pagos-\d{4}-\d{2}-\d{2}\.csv$/);
 
     const lines = text.replace(/^﻿/, "").split("\n");
-    expect(lines[0]).toBe("Servicio,Fecha,Monto,Tipo,Método,Estado,Referencia");
-    expect(lines).toHaveLength(1 + payments.length);
+    expect(lines[0]).toBe(
+      "Cliente,Servicio,Fecha de la cita,Fecha del cobro,Tipo,Método,Estado,Monto,Referencia"
+    );
+    // filas + una fila de total por moneda cobrada
+    expect(lines).toHaveLength(1 + payments.length + 1);
   });
 
-  it("escribe cada fila con etiquetas legibles y entrecomilla campos con comas", async () => {
+  it("escribe cliente, fechas, tipo, estado y monto con su moneda, y los totales al final", async () => {
     renderList("pro");
     const { text } = await exportCsvAndRead();
     const lines = text.replace(/^﻿/, "").split("\n");
 
-    const date = format(new Date("2026-03-10T15:00:00.000Z"), "d 'de' MMMM, yyyy", { locale: es });
-    // La fecha contiene una coma, así que debe ir entre comillas
-    expect(lines[1]).toBe(`Corte,"${date}",1500.00 DOP,Pago completo,PayPal,Completado,PAYID-ABC123`);
-    expect(lines[4]).toBe(`Depósito tinte,"${date}",500.50 DOP,Depósito,Transferencia,Reembolsado,—`);
+    const paid = format(new Date("2026-03-10T15:00:00.000Z"), "dd/MM/yyyy");
+    // El monto lleva coma de miles, así que va entre comillas
+    expect(lines[1]).toBe(
+      `Ana Pérez,Corte,10/03/2026 09:00,${paid},Pago completo,PayPal,Completado,"RD$1,500.00",PAYID-ABC123`
+    );
+    expect(lines[4]).toBe(
+      `Cliente p4,Depósito tinte,10/03/2026 09:00,${paid},Depósito,Transferencia,Reembolsado,RD$500.50,—`
+    );
+    // Solo lo completado suma: el reembolsado, el fallido y el pendiente no
+    expect(lines[5]).toBe(`Total cobrado DOP,,,,,,,"RD$1,500.00",`);
+  });
+
+  it("da un total por moneda sin mezclar DOP y USD", async () => {
+    renderList("pro", [
+      makePayment("d1", { amount: 800, currency: "DOP" }),
+      makePayment("u1", { amount: 8.33, currency: "USD", method: "paypal", is_deposit: true }),
+    ]);
+    const { text } = await exportCsvAndRead();
+    const lines = text.replace(/^﻿/, "").split("\n");
+    expect(lines.slice(-2)).toEqual([
+      "Total cobrado DOP,,,,,,,RD$800.00,",
+      "Total cobrado USD,,,,,,,US$8.33,",
+    ]);
   });
 
   it("escapa comillas dobles y saltos de línea en los campos", async () => {
     renderList("pro", [makePayment("x", { serviceName: 'Corte "VIP"\ncon barba' })]);
     const { text } = await exportCsvAndRead();
     const body = text.replace(/^﻿/, "").split("\n").slice(1).join("\n");
-    expect(body.startsWith('"Corte ""VIP""\ncon barba",')).toBe(true);
+    expect(body.startsWith('Cliente x,"Corte ""VIP""\ncon barba",')).toBe(true);
   });
 
   it("usa '—' cuando el pago no tiene cita/servicio asociado", async () => {
     renderList("pro", [makePayment("x", { serviceName: null })]);
     const { text } = await exportCsvAndRead();
-    expect(text.replace(/^﻿/, "").split("\n")[1].startsWith("—,")).toBe(true);
+    expect(text.replace(/^﻿/, "").split("\n")[1].startsWith("—,—,—,")).toBe(true);
   });
 
   it("exporta solo las filas visibles según el filtro activo", async () => {
@@ -257,7 +314,7 @@ describe("PaymentsList - exportar CSV", () => {
     const { text } = await exportCsvAndRead();
     const lines = text.replace(/^﻿/, "").split("\n");
     expect(lines).toHaveLength(2);
-    expect(lines[1].startsWith("Barba,")).toBe(true);
+    expect(lines[1].startsWith("Cliente p2,Barba,")).toBe(true);
   });
 });
 
@@ -272,9 +329,24 @@ describe("PaymentsList - exportar PDF", () => {
 
     expect(mockAutoTable).toHaveBeenCalledTimes(1);
     const options = mockAutoTable.mock.calls[0][1];
-    expect(options.head).toEqual([["Servicio", "Fecha", "Monto", "Tipo", "Método", "Estado", "Referencia"]]);
+    expect(options.head).toEqual([
+      ["Cliente", "Servicio", "Fecha de la cita", "Fecha del cobro", "Tipo", "Método", "Estado", "Monto", "Referencia"],
+    ]);
     expect(options.body).toHaveLength(1);
-    expect(options.body[0][0]).toBe("Tinte");
-    expect(options.body[0][5]).toBe("Fallido");
+    expect(options.body[0][1]).toBe("Tinte");
+    expect(options.body[0][6]).toBe("Fallido");
+    expect(options.body[0][7]).toBe("RD$250.00");
+    // Un fallido no suma: no hay fila de totales
+    expect(options.foot).toEqual([]);
+  });
+
+  it("incluye los totales por moneda en el pie", async () => {
+    renderList("pro");
+    fireEvent.click(pdfButton());
+    await waitFor(() => expect(mockAutoTable).toHaveBeenCalledTimes(1));
+    const options = mockAutoTable.mock.calls[0][1];
+    expect(options.foot).toHaveLength(1);
+    expect(options.foot[0][0]).toBe("Total cobrado DOP");
+    expect(options.foot[0][7]).toBe("RD$1,500.00");
   });
 });

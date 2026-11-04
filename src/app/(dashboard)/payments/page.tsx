@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import PaymentsList, { type PaymentRow, type PaymentStats } from "@/components/payments/payments-list";
+import PaymentsList, { type PaymentRow } from "@/components/payments/payments-list";
 import { getActiveBusinessPlan } from "@/lib/plans";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +29,7 @@ export default async function PaymentsPage() {
     supabase
       .from("payments")
       .select(
-        "id, amount, currency, method, status, paypal_transaction_id, is_deposit, created_at, appointment_id, appointments(start_time, date, services(name))"
+        "id, amount, currency, method, status, paypal_transaction_id, is_deposit, created_at, appointment_id, appointments(start_time, date, services(name), users!appointments_client_id_fkey(full_name))"
       )
       .eq("business_id", business.id)
       .order("created_at", { ascending: false }),
@@ -37,16 +37,6 @@ export default async function PaymentsPage() {
   ]);
 
   const rows = (data ?? []) as unknown as PaymentRow[];
-
-  const stats: PaymentStats = {
-    total: rows.reduce(
-      (sum, p) => (p.status === "completed" ? sum + Number(p.amount) : sum),
-      0
-    ),
-    completedCount: rows.filter((p) => p.status === "completed").length,
-    pendingCount: rows.filter((p) => p.status === "pending").length,
-    count: rows.length,
-  };
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -58,7 +48,6 @@ export default async function PaymentsPage() {
       </div>
       <PaymentsList
         payments={rows}
-        stats={stats}
         defaultCurrency={business.currency}
         plan={plan}
       />

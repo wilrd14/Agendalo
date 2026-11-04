@@ -111,7 +111,11 @@ export async function cancelPaypalSubscription(
     `${PAYPAL_BASE}/v1/billing/subscriptions/${subscriptionId}/cancel`,
     {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
+      // Sin Content-Type PayPal responde 415 UNSUPPORTED_MEDIA_TYPE.
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
       body: JSON.stringify({ reason }),
     }
   );

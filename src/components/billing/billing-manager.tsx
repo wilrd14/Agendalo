@@ -166,7 +166,7 @@ export default function BillingManager() {
                 {status?.label ?? subscription.status}
               </span>
             </div>
-            {subscription.current_period_end && (
+            {isActive && subscription.current_period_end && (
               <p className="text-sm text-muted-foreground">
                 Renueva el{" "}
                 <strong className="marker font-semibold tabular">

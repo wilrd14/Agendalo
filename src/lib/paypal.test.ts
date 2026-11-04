@@ -136,3 +136,20 @@ describe("capturePaypalOrder", () => {
     );
   });
 });
+
+describe("cancelPaypalSubscription", () => {
+  it("envía el motivo como JSON con Content-Type (sin él PayPal responde 415)", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ access_token: "TOKEN", expires_in: 3600 }))
+      .mockResolvedValueOnce({ ok: true, status: 204, text: vi.fn() } as any);
+    const { cancelPaypalSubscription } = await freshPaypal();
+
+    await cancelPaypalSubscription("I-SUB", "Cambio de plan");
+
+    const [, [url, init]] = (global.fetch as any).mock.calls;
+    expect(url).toContain("/v1/billing/subscriptions/I-SUB/cancel");
+    expect(init.headers["Content-Type"]).toBe("application/json");
+    expect(JSON.parse(init.body)).toEqual({ reason: "Cambio de plan" });
+  });
+});

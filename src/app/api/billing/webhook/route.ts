@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
 import { verifyPaypalWebhookSignature } from "@/lib/paypal";
+import { cancelSupersededSubscriptions } from "@/lib/subscriptions";
 
 export const dynamic = "force-dynamic";
 
@@ -74,6 +75,7 @@ export async function POST(req: NextRequest) {
           .from("subscriptions")
           .update({ status: "active" })
           .eq("id", sub.id);
+        await cancelSupersededSubscriptions(supabase, sub.business_id, sub.id);
         break;
       case "BILLING.SUBSCRIPTION.CANCELLED":
         await supabase

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { getPaypalSubscription } from "@/lib/paypal";
+import { cancelSupersededSubscriptions } from "@/lib/subscriptions";
 
 const PAYPAL_STATUS_TO_DB: Record<string, string> = {
   ACTIVE: "active",
@@ -72,6 +73,16 @@ export async function GET() {
         }
       } catch {
         // PayPal may not be reachable; keep DB status
+      }
+    }
+
+    // La más reciente está activa: si quedó otra vigente de un cambio de
+    // plan, darla de baja para no cobrar dos veces.
+    if (sub && dbStatus === "active") {
+      try {
+        await cancelSupersededSubscriptions(createServiceClient(), business.id, sub.id);
+      } catch (err) {
+        console.error("billing/sync: no se pudo limpiar el plan anterior", err);
       }
     }
 

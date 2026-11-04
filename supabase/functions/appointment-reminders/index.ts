@@ -162,8 +162,8 @@ Deno.serve(async (req: Request) => {
           clientName: client.full_name ?? "",
           serviceName: service?.name ?? "",
           date: dateLabel,
-          startTime: appt.start_time as string,
-          endTime: appt.end_time as string,
+          startTime: String(appt.start_time).slice(0, 5),
+          endTime: String(appt.end_time).slice(0, 5),
           cancelUrl,
         });
 
@@ -194,7 +194,7 @@ Deno.serve(async (req: Request) => {
           businessName: business?.name ?? "",
           serviceName: service?.name ?? "",
           date: dateLabel,
-          startTime: appt.start_time as string,
+          startTime: String(appt.start_time).slice(0, 5),
         });
 
         const { data: existingSms } = await supabase

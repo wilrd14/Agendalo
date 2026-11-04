@@ -317,6 +317,8 @@ export interface Database {
           id: string;
           business_id: string;
           service_id: string;
+          /** Empleado elegido al reservar (migración 0022). */
+          employee_id: string | null;
           client_name: string | null;
           client_email: string | null;
           client_phone: string | null;
@@ -341,6 +343,7 @@ export interface Database {
           id?: string;
           business_id: string;
           service_id: string;
+          employee_id?: string | null;
           client_name?: string | null;
           client_email?: string | null;
           client_phone?: string | null;
@@ -364,6 +367,7 @@ export interface Database {
           id?: string;
           business_id?: string;
           service_id?: string;
+          employee_id?: string | null;
           client_name?: string | null;
           client_email?: string | null;
           client_phone?: string | null;

@@ -5,6 +5,7 @@ import { createPaypalOrder } from "@/lib/paypal";
 import { getPayPalEligibility } from "@/lib/plans";
 import { getClientIp } from "@/lib/rate-limit";
 import { randomUUID } from "crypto";
+import { isBookableEmployee } from "@/lib/booking";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,7 @@ const RATE_LIMIT_WINDOW_MINUTES = 10;
 const bodySchema = z.object({
   businessId: z.string().uuid(),
   serviceId: z.string().uuid(),
+  employeeId: z.string().uuid().nullish(),
   serviceName: z.string().min(1).max(200),
   clientName: z.string().max(200).optional().default(""),
   clientEmail: z.string().email().max(320),
@@ -129,6 +131,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Empleado elegido: debe ser del negocio y estar activo. Se guarda en la
+    // sesión para que la cita lo conserve al finalizar el pago.
+    const employeeId = body.employeeId ?? null;
+    if (employeeId && !(await isBookableEmployee(supabase, body.businessId, employeeId))) {
+      return NextResponse.json(
+        { error: "Esa persona no está disponible para reservar." },
+        { status: 400 }
+      );
+    }
+
     const price = Number(service.price);
     const amountUsd = Number((price / conversionRate).toFixed(2));
     if (!amountUsd || amountUsd < MIN_CHARGE_USD) {
@@ -150,6 +162,7 @@ export async function POST(req: NextRequest) {
         id: sessionId,
         business_id: body.businessId,
         service_id: service.id,
+        employee_id: employeeId,
         client_name: body.clientName || null,
         client_email: body.clientEmail,
         client_phone: body.clientPhone || null,

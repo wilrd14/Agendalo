@@ -4,13 +4,19 @@ import PublicNotice from "@/components/booking/public-notice";
 export const dynamic = "force-dynamic";
 
 /**
- * Busca el negocio de la sesión de pago para ofrecer volver a su reserva.
- * Solo lectura: no cambia el estado de la sesión.
+ * El cliente volvió de PayPal sin pagar: la sesión pendiente se marca
+ * `cancelled` (solo si sigue pendiente; nunca toca una completada) y se busca
+ * su negocio para ofrecer volver a reservar.
  */
-async function businessForSession(sessionId: string | undefined) {
-  if (!sessionId) return null;
+async function cancelSessionAndFindBusiness(sessionId: string | undefined) {
+  if (!sessionId || !/^[0-9a-f-]{36}$/i.test(sessionId)) return null;
   try {
     const supabase = createServiceClient();
+    await supabase
+      .from("payment_sessions")
+      .update({ status: "cancelled" })
+      .eq("id", sessionId)
+      .eq("status", "pending");
     const { data: session } = await supabase
       .from("payment_sessions")
       .select("business_id")
@@ -34,7 +40,7 @@ export default async function PaypalCancelPage({
   searchParams: Promise<{ session?: string }>;
 }) {
   const params = await searchParams;
-  const business = await businessForSession(params.session);
+  const business = await cancelSessionAndFindBusiness(params.session);
 
   return (
     <PublicNotice

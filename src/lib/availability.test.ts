@@ -10,6 +10,7 @@ import {
   overlapsBusy,
   toMinutes,
   minutesToTime,
+  slotStepMinutes,
   type AvailabilityWindow,
 } from "@/lib/availability";
 
@@ -74,10 +75,22 @@ describe("applicableWindows (regla de horario)", () => {
 });
 
 describe("generateSlots", () => {
-  it("genera horas en saltos de la duración, solo si el servicio cabe antes del cierre", () => {
-    expect(generateSlots([business[0]], 60)).toEqual(["09:00", "10:00", "11:00"]);
-    expect(generateSlots([business[0]], 50)).toEqual(["09:00", "09:50", "10:40"]);
+  it("genera horas cada 30 min, solo si el servicio completo cabe antes del cierre", () => {
+    expect(generateSlots([business[0]], 60)).toEqual(["09:00", "09:30", "10:00", "10:30", "11:00"]);
+    expect(generateSlots([business[0]], 50)).toEqual(["09:00", "09:30", "10:00", "10:30", "11:00"]);
     expect(generateSlots([business[0]], 240)).toEqual([]);
+  });
+
+  it("un servicio largo (Tinte, 90 min) no salta de 90 en 90", () => {
+    expect(generateSlots([business[0]], 90)).toEqual(["09:00", "09:30", "10:00", "10:30"]);
+  });
+
+  it("servicios de menos de 30 min van cada 15", () => {
+    expect(slotStepMinutes(20)).toBe(15);
+    expect(slotStepMinutes(30)).toBe(30);
+    const slots = generateSlots([business[0]], 20);
+    expect(slots.slice(0, 3)).toEqual(["09:00", "09:15", "09:30"]);
+    expect(slots[slots.length - 1]).toBe("11:30");
   });
 
   it("une varias franjas del día, ordenadas y sin duplicados", () => {
@@ -148,7 +161,7 @@ describe("getAvailableSlots", () => {
         durationMinutes: 60,
         busy: [{ start: "10:30", end: "11:00" }],
       })
-    ).toEqual(["09:00", "11:00"]);
+    ).toEqual(["09:00", "09:30", "11:00"]);
   });
 
   it("oculta las horas pasadas si el día es hoy en la zona del negocio", () => {
@@ -159,7 +172,7 @@ describe("getAvailableSlots", () => {
         durationMinutes: 60,
         now: { date: MONDAY, time: "09:05" },
       })
-    ).toEqual(["10:00", "11:00"]);
+    ).toEqual(["09:30", "10:00", "10:30", "11:00"]);
   });
 
   it("no oculta nada en un día futuro", () => {
@@ -170,7 +183,7 @@ describe("getAvailableSlots", () => {
         durationMinutes: 60,
         now: { date: "2026-11-08", time: "23:59" },
       })
-    ).toEqual(["09:00", "10:00", "11:00"]);
+    ).toEqual(["09:00", "09:30", "10:00", "10:30", "11:00"]);
   });
 
   it("con empleado elegido usa su horario propio", () => {
@@ -181,7 +194,7 @@ describe("getAvailableSlots", () => {
         employeeId: "emp-ana",
         durationMinutes: 60,
       })
-    ).toEqual(["14:00", "15:00"]);
+    ).toEqual(["14:00", "14:30", "15:00"]);
   });
 
   it("con empleado sin horario propio cae al horario del negocio (bug 3)", () => {
@@ -192,6 +205,6 @@ describe("getAvailableSlots", () => {
         employeeId: "emp-sin-horario",
         durationMinutes: 60,
       })
-    ).toEqual(["09:00", "10:00", "11:00"]);
+    ).toEqual(["09:00", "09:30", "10:00", "10:30", "11:00"]);
   });
 });

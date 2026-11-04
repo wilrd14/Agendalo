@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { nowInTimezone } from "./business-time";
+import { formatTime, minutesUntil, nowInTimezone } from "./business-time";
+
+describe("formatTime", () => {
+  it("quita los segundos de los TIME de Postgres", () => {
+    expect(formatTime("11:00:00")).toBe("11:00");
+    expect(formatTime("9:30")).toBe("09:30");
+    expect(formatTime(null)).toBe("");
+  });
+});
+
+describe("minutesUntil", () => {
+  const now = { date: "2026-11-09", time: "10:00" };
+  it("cuenta los minutos que faltan, cruzando días y meses", () => {
+    expect(minutesUntil("2026-11-09", "11:30:00", now)).toBe(90);
+    expect(minutesUntil("2026-11-10", "10:00", now)).toBe(24 * 60);
+    expect(minutesUntil("2026-12-01", "10:00", { date: "2026-11-30", time: "09:00" })).toBe(25 * 60);
+  });
+  it("es negativo si ya pasó", () => {
+    expect(minutesUntil("2026-11-09", "09:00", now)).toBe(-60);
+  });
+});
 
 describe("nowInTimezone", () => {
   it("devuelve la fecha y hora locales del negocio, no las de UTC", () => {

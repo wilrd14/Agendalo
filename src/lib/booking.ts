@@ -11,12 +11,22 @@ export const BLOCKING_STATUSES = ["pending", "confirmed"] as const;
 
 /**
  * True si el negocio ya tiene una cita pendiente o confirmada que se solapa
- * con [startTime, endTime) ese día. El solape es a nivel negocio (no por
- * empleado), igual que en el camino PayPal.
+ * con [startTime, endTime) ese día.
+ *
+ * De momento el solape es a nivel negocio (no por empleado) en los dos
+ * caminos (sin pago y PayPal). `employeeId` ya llega desde ambos para poder
+ * pasar la regla a «por empleado» sin tocar a los llamadores; hoy no filtra.
  */
 export async function hasOverlappingAppointment(
   supabase: SupabaseClient,
-  params: { businessId: string; date: string; startTime: string; endTime: string }
+  params: {
+    businessId: string;
+    /** Empleado elegido (null = cualquiera). Aún no se usa en la regla. */
+    employeeId?: string | null;
+    date: string;
+    startTime: string;
+    endTime: string;
+  }
 ): Promise<boolean> {
   const { data: overlapping } = await supabase
     .from("appointments")
@@ -29,6 +39,48 @@ export async function hasOverlappingAppointment(
     .limit(1);
 
   return Boolean(overlapping && overlapping.length > 0);
+}
+
+/**
+ * True si el empleado pertenece al negocio y está activo (misma regla que
+ * POST /api/appointments/create).
+ */
+export async function isBookableEmployee(
+  supabase: SupabaseClient,
+  businessId: string,
+  employeeId: string
+): Promise<boolean> {
+  const { data: employee } = await supabase
+    .from("employees")
+    .select("id")
+    .eq("id", employeeId)
+    .eq("business_id", businessId)
+    .eq("is_active", true)
+    .maybeSingle();
+  return Boolean(employee);
+}
+
+/**
+ * Guarda el teléfono que el cliente escribió al reservar en users.phone, solo
+ * si aún no tiene uno (nunca pisa el que ya tenía). Best-effort: no lanza.
+ */
+export async function saveClientPhoneIfEmpty(
+  supabase: SupabaseClient,
+  clientId: string,
+  rawPhone: string | null | undefined
+): Promise<void> {
+  const phone = rawPhone?.trim();
+  if (!phone) return;
+  try {
+    const { error } = await supabase
+      .from("users")
+      .update({ phone })
+      .eq("id", clientId)
+      .or("phone.is.null,phone.eq.");
+    if (error) console.error("saveClientPhoneIfEmpty failed", error);
+  } catch (err) {
+    console.error("saveClientPhoneIfEmpty failed", err);
+  }
 }
 
 /**

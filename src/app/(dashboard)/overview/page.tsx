@@ -4,6 +4,7 @@ import { SITE_HOST } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { StatusTag, shortTime } from "@/components/appointments/status-tag";
 import { nowInTimezone } from "@/lib/business-time";
+import { formatMoney } from "@/lib/money";
 import { addDays, format } from "date-fns";
 import { es } from "date-fns/locale";
 import { ArrowRight } from "lucide-react";
@@ -26,13 +27,6 @@ interface OverviewAppointment {
 
 function dayFromIso(date: string) {
   return new Date(date + "T00:00:00");
-}
-
-function formatMoney(amount: number, currency: string) {
-  return `${currency} ${amount.toLocaleString("es-DO", {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
 }
 
 export default async function OverviewPage() {

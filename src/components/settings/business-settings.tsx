@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useSupabaseBrowser } from "@/lib/use-supabase-browser";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,9 +44,14 @@ export default function BusinessSettings({
     logo_url: business.logo_url,
   });
   const [loading, setLoading] = useState(false);
-  const [publicPage, setPublicPage] = useState(
-    `${typeof window !== "undefined" ? window.location.origin : ""}/${business.slug}`
+  // El origen solo existe en el navegador; en el servidor el enlace queda relativo
+  // y así el HTML hidrata sin diferencias.
+  const origin = useSyncExternalStore(
+    () => () => {},
+    () => window.location.origin,
+    () => ""
   );
+  const publicPage = `${origin}/${business.slug}`;
 
   const handleSave = async () => {
     setLoading(true);
@@ -67,9 +72,6 @@ export default function BusinessSettings({
 
       if (error) throw error;
       toast.success("Configuración guardada");
-      setPublicPage(
-        `${window.location.origin}/${business.slug}`
-      );
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Error al guardar";

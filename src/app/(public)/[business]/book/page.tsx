@@ -1,4 +1,6 @@
 import { notFound } from "next/navigation";
+import Link from "next/link";
+import { ChevronLeft } from "lucide-react";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { getPayPalEligibility, getActiveBusinessPlan, isProPlan } from "@/lib/plans";
 import BookingFlow from "@/components/booking/booking-flow";
@@ -107,12 +109,19 @@ export default async function BookPage({
   };
 
   return (
-    <div className="min-h-screen py-12 px-4">
-      <div className="text-center mb-8">
-        <h1 className="text-2xl font-bold text-gray-900">
-          Reserva con {businessData.name}
+    <main className="mx-auto max-w-6xl px-4 pb-8 pt-6 sm:px-8 sm:pt-10">
+      <header className="mb-8 sm:mb-12">
+        <Link
+          href={`/${businessData.slug}`}
+          className="-ml-2 inline-flex min-h-11 items-center gap-1 px-2 text-sm font-semibold underline-offset-4 hover:underline"
+        >
+          <ChevronLeft className="size-4" aria-hidden />
+          Ver el negocio
+        </Link>
+        <h1 className="font-display mt-2 text-balance break-words text-[2.5rem] sm:text-6xl">
+          {businessData.name}
         </h1>
-      </div>
+      </header>
       <BookingFlow
         business={businessProps}
         services={services ?? []}
@@ -129,6 +138,6 @@ export default async function BookPage({
         depositPercentage={Number(businessData.deposit_percentage ?? 20)}
         depositFixedAmount={Number(businessData.deposit_fixed_amount ?? 0)}
       />
-    </div>
+    </main>
   );
 }

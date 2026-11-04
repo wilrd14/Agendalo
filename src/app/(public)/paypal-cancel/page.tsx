@@ -1,8 +1,32 @@
-import Link from "next/link";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { createServiceClient } from "@/lib/supabase/server";
+import PublicNotice from "@/components/booking/public-notice";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * Busca el negocio de la sesión de pago para ofrecer volver a su reserva.
+ * Solo lectura: no cambia el estado de la sesión.
+ */
+async function businessForSession(sessionId: string | undefined) {
+  if (!sessionId) return null;
+  try {
+    const supabase = createServiceClient();
+    const { data: session } = await supabase
+      .from("payment_sessions")
+      .select("business_id")
+      .eq("id", sessionId)
+      .maybeSingle();
+    if (!session?.business_id) return null;
+    const { data: biz } = await supabase
+      .from("businesses")
+      .select("slug, name")
+      .eq("id", session.business_id)
+      .maybeSingle();
+    return biz?.slug ? { slug: biz.slug as string, name: biz.name as string } : null;
+  } catch {
+    return null;
+  }
+}
 
 export default async function PaypalCancelPage({
   searchParams,
@@ -10,27 +34,25 @@ export default async function PaypalCancelPage({
   searchParams: Promise<{ session?: string }>;
 }) {
   const params = await searchParams;
-  void params.session;
+  const business = await businessForSession(params.session);
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
-      <Card className="max-w-md w-full text-center">
-        <CardHeader>
-          <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-gray-100 flex items-center justify-center text-3xl">
-            ↩️
-          </div>
-          <CardTitle className="text-2xl">Pago cancelado</CardTitle>
-          <CardDescription>
-            No se realizó ningún cobro. Puedes intentar reservar de nuevo
-            cuando quieras.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Link href="/" className="block w-full">
-            <Button className="w-full">Volver al inicio</Button>
-          </Link>
-        </CardContent>
-      </Card>
-    </div>
+    <PublicNotice
+      tone="neutral"
+      title="Pago cancelado"
+      description="No se realizó ningún cobro y tu cita no quedó reservada. Puedes intentar reservar de nuevo cuando quieras."
+      actions={
+        business
+          ? [
+              {
+                href: `/${business.slug}/book`,
+                label: "Reservar de nuevo",
+                primary: true,
+              },
+              { href: `/${business.slug}`, label: "Ver el negocio" },
+            ]
+          : [{ href: "/", label: "Volver al inicio", primary: true }]
+      }
+    />
   );
 }

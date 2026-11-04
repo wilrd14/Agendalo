@@ -146,11 +146,12 @@ export async function POST(req: NextRequest) {
     const autoAssign = !requestedEmployeeId && employees.length > 0;
     if (!autoAssign) {
       const dayOfWeek = dayOfWeekFromDateString(body.date);
+      // Toda la semana: applicableWindows necesita saber si el empleado tiene
+      // horario propio en algún día.
       const { data: availability } = await supabase
         .from("availability")
         .select("day_of_week, start_time, end_time, employee_id")
         .eq("business_id", body.businessId)
-        .eq("day_of_week", dayOfWeek)
         .eq("is_active", true);
       const windows = applicableWindows(
         effectiveAvailability(availability ?? [], isProPlan(plan)),

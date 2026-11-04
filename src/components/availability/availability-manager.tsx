@@ -80,11 +80,15 @@ export default function AvailabilityManager({
   const handleSave = async () => {
     setLoading(true);
     try {
-      // Get existing availability
-      const { data: existing } = await supabase
+      // Get existing availability. Solo las filas de este horario: las de
+      // cada empleado (horario propio, Pro) no se tocan desde aquí.
+      const existingQuery = supabase
         .from("availability")
         .select("id, day_of_week")
         .eq("business_id", businessId);
+      const { data: existing } = await (employeeId
+        ? existingQuery.eq("employee_id", employeeId)
+        : existingQuery.is("employee_id", null));
 
       const existingMap: Record<number, string> = {};
       (existing ?? []).forEach((a) => {

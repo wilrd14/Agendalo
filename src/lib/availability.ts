@@ -61,10 +61,16 @@ export function dayOfWeekFromDateString(date: string): number {
 
 /**
  * Horario aplicable a un día:
- * - Con empleado elegido: sus filas propias de ese día si tiene alguna; si no,
- *   el horario del negocio (filas con `employee_id` null).
+ * - Con empleado elegido: si tiene horario propio (filas suyas en CUALQUIER
+ *   día), solo sus filas de ese día; un día sin filas propias es un día que
+ *   no trabaja. Si no tiene ninguna fila, el horario del negocio (filas con
+ *   `employee_id` null). Así un horario propio de «solo lunes» no vuelve al
+ *   del negocio el martes.
  * - Sin empleado: solo el horario del negocio. Las filas de empleados no se
  *   mezclan con las del negocio.
+ *
+ * Ojo: para saber si el empleado tiene horario propio hacen falta sus filas
+ * de toda la semana, no solo las del día.
  */
 export function applicableWindows(
   availability: AvailabilityWindow[],
@@ -74,8 +80,9 @@ export function applicableWindows(
   const ofDay = availability.filter((a) => a.day_of_week === dayOfWeek);
   const businessRows = ofDay.filter((a) => a.employee_id == null);
   if (!employeeId) return businessRows;
-  const own = ofDay.filter((a) => a.employee_id === employeeId);
-  return own.length > 0 ? own : businessRows;
+  const hasOwnSchedule = availability.some((a) => a.employee_id === employeeId);
+  if (!hasOwnSchedule) return businessRows;
+  return ofDay.filter((a) => a.employee_id === employeeId);
 }
 
 /** True si el horario aplicable tiene al menos una franja ese día. */

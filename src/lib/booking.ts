@@ -1,6 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  dayOfWeekFromDateString,
   effectiveAvailability,
   pickFreeEmployee,
 } from "@/lib/availability";
@@ -158,13 +157,13 @@ export async function resolveSlotEmployee(
       : { ok: true, employeeId: null, autoAssigned: false };
   }
 
-  const dayOfWeek = dayOfWeekFromDateString(params.date);
+  // Toda la semana de horarios: applicableWindows necesita saber si cada
+  // empleado tiene horario propio en algún día.
   const [{ data: availability }, { data: appointments }] = await Promise.all([
     supabase
       .from("availability")
       .select("day_of_week, start_time, end_time, employee_id")
       .eq("business_id", params.businessId)
-      .eq("day_of_week", dayOfWeek)
       .eq("is_active", true),
     supabase
       .from("appointments")

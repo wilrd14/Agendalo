@@ -66,9 +66,14 @@ describe("applicableWindows (regla de horario)", () => {
     expect(applicableWindows(all, 1, "emp-ana")).toEqual(ana);
   });
 
-  it("con empleado sin filas propias ese día usa el horario del negocio", () => {
-    expect(applicableWindows(all, 2, "emp-ana")).toEqual([business[1]]);
+  it("con empleado sin horario propio usa el horario del negocio", () => {
     expect(applicableWindows(all, 1, "emp-otro")).toEqual([business[0]]);
+    expect(applicableWindows(all, 2, "emp-otro")).toEqual([business[1]]);
+  });
+
+  it("con horario propio, un día sin filas suyas no trabaja (no vuelve al del negocio)", () => {
+    expect(applicableWindows(all, 2, "emp-ana")).toEqual([]);
+    expect(hasAvailabilityOnDay(all, 2, "emp-ana")).toBe(false);
   });
 
   it("hasAvailabilityOnDay sigue la misma regla", () => {

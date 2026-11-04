@@ -30,7 +30,7 @@ export async function POST() {
     // limpió): cancelar es dejar de cobrar, así que se dan de baja todas.
     const { data: subs } = await supabase
       .from("subscriptions")
-      .select("id, paypal_subscription_id")
+      .select("id, paypal_subscription_id, current_period_end")
       .eq("business_id", business.id)
       .in("status", [...BILLABLE_STATUSES]);
 
@@ -47,7 +47,11 @@ export async function POST() {
     const service = createServiceClient();
     let failed = 0;
     for (const sub of billable) {
-      const ok = await cancelSubscriptionRow(service, sub, "Cancelado por el usuario");
+      // Conserva el plan hasta el fin del periodo pagado (next_billing_time
+      // de PayPal, leído antes de cancelar).
+      const ok = await cancelSubscriptionRow(service, sub, "Cancelado por el usuario", {
+        keepAccess: true,
+      });
       if (!ok) failed++;
     }
 
@@ -57,6 +61,13 @@ export async function POST() {
         { status: 502 }
       );
     }
+
+    // Un cambio de plan a medio aprobar ya no aplica.
+    await service
+      .from("subscriptions")
+      .update({ status: "expired" })
+      .eq("business_id", business.id)
+      .eq("status", "approval_pending");
 
     return NextResponse.json({ ok: true });
   } catch (err) {

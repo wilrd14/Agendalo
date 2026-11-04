@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const { mockCancel, mockGet } = vi.hoisted(() => ({
   mockCancel: vi.fn(),
@@ -11,11 +11,26 @@ vi.mock("@/lib/paypal", () => ({
   getPaypalSubscription: mockGet,
 }));
 
-import { cancelSubscriptionRow, cancelSupersededSubscriptions } from "./subscriptions";
+import {
+  cancelSubscriptionRow,
+  cancelSupersededSubscriptions,
+  expireOtherPendingSubscriptions,
+  isPendingStale,
+  isSubscriptionInForce,
+  pickCurrentSubscription,
+  pickPendingSubscription,
+  type SubscriptionRecord,
+} from "./subscriptions";
+
+const NOW = new Date("2026-11-04T12:00:00Z").getTime();
+const DAY = 24 * 60 * 60 * 1000;
+const iso = (t: number) => new Date(t).toISOString();
+
+type Update = { values: unknown; filters: [string, ...unknown[]][] };
 
 /** Cliente falso: registra filtros y updates; el select devuelve `rows`. */
 function fakeSupabase(rows: { id: string; paypal_subscription_id: string | null }[] = []) {
-  const updates: { values: unknown; id: unknown }[] = [];
+  const updates: Update[] = [];
   const filters: [string, ...unknown[]][] = [];
   const client: any = {
     from: () => {
@@ -27,25 +42,123 @@ function fakeSupabase(rows: { id: string; paypal_subscription_id: string | null 
         });
       }
       q.then = (resolve: any) => resolve({ data: rows, error: null });
-      q.update = (values: unknown) => ({
-        eq: async (_col: string, id: unknown) => {
-          updates.push({ values, id });
-          return { error: null };
-        },
-      });
+      q.update = (values: unknown) => {
+        const u: Update = { values, filters: [] };
+        updates.push(u);
+        const chain: any = {};
+        for (const m of ["eq", "neq", "in"]) {
+          chain[m] = (...args: unknown[]) => {
+            u.filters.push([m, ...args]);
+            return chain;
+          };
+        }
+        chain.then = (resolve: any) => resolve({ error: null });
+        return chain;
+      };
       return q;
     },
   };
   return { client, updates, filters };
 }
 
+const row = (over: Partial<SubscriptionRecord>): SubscriptionRecord => ({
+  id: "x",
+  plan: "basic",
+  status: "active",
+  paypal_subscription_id: null,
+  current_period_end: null,
+  created_at: iso(NOW - 10 * DAY),
+  ...over,
+});
+
 beforeEach(() => {
   mockCancel.mockReset();
   mockGet.mockReset();
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("isSubscriptionInForce", () => {
+  it("active y past_due dan acceso", () => {
+    expect(isSubscriptionInForce(row({ status: "active" }), NOW)).toBe(true);
+    expect(isSubscriptionInForce(row({ status: "past_due" }), NOW)).toBe(true);
+  });
+
+  it("cancelada con periodo pagado futuro da acceso; vencida no", () => {
+    expect(
+      isSubscriptionInForce(row({ status: "cancelled", current_period_end: iso(NOW + DAY) }), NOW)
+    ).toBe(true);
+    expect(
+      isSubscriptionInForce(row({ status: "cancelled", current_period_end: iso(NOW - DAY) }), NOW)
+    ).toBe(false);
+    expect(isSubscriptionInForce(row({ status: "cancelled" }), NOW)).toBe(false);
+  });
+
+  it("pendiente de aprobación o expirada no dan acceso", () => {
+    expect(isSubscriptionInForce(row({ status: "approval_pending" }), NOW)).toBe(false);
+    expect(isSubscriptionInForce(row({ status: "expired" }), NOW)).toBe(false);
+  });
+});
+
+describe("pickCurrentSubscription", () => {
+  it("un cambio a Pro abandonado no reemplaza al Basic activo", () => {
+    const basic = row({ id: "basic", plan: "basic", status: "active" });
+    const pro = row({
+      id: "pro",
+      plan: "pro",
+      status: "approval_pending",
+      created_at: iso(NOW - 60_000),
+    });
+    expect(pickCurrentSubscription([pro, basic], NOW)?.id).toBe("basic");
+  });
+
+  it("prefiere la que cobra a una cancelada con periodo vigente", () => {
+    const oldPro = row({
+      id: "old",
+      plan: "pro",
+      status: "cancelled",
+      current_period_end: iso(NOW + 5 * DAY),
+      created_at: iso(NOW - 40 * DAY),
+    });
+    const basic = row({ id: "basic", status: "active", created_at: iso(NOW - 20 * DAY) });
+    expect(pickCurrentSubscription([oldPro, basic], NOW)?.id).toBe("basic");
+  });
+
+  it("si no cobra ninguna, devuelve la cancelada con periodo pagado", () => {
+    const pro = row({ id: "pro", plan: "pro", status: "cancelled", current_period_end: iso(NOW + DAY) });
+    expect(pickCurrentSubscription([pro], NOW)?.id).toBe("pro");
+  });
+
+  it("sin nada vigente devuelve null", () => {
+    expect(
+      pickCurrentSubscription(
+        [row({ status: "cancelled", current_period_end: iso(NOW - DAY) }), row({ status: "expired" })],
+        NOW
+      )
+    ).toBeNull();
+  });
+});
+
+describe("pickPendingSubscription / isPendingStale", () => {
+  it("devuelve la pendiente más reciente de menos de 24 h", () => {
+    const a = row({ id: "a", status: "approval_pending", created_at: iso(NOW - 2 * 60_000) });
+    const b = row({ id: "b", status: "approval_pending", created_at: iso(NOW - 60_000) });
+    expect(pickPendingSubscription([a, b], NOW)?.id).toBe("b");
+  });
+
+  it("una pendiente de más de 24 h está caducada", () => {
+    const old = row({ status: "approval_pending", created_at: iso(NOW - 25 * 60 * 60 * 1000) });
+    expect(isPendingStale(old, NOW)).toBe(true);
+    expect(pickPendingSubscription([old], NOW)).toBeNull();
+  });
 });
 
 describe("cancelSubscriptionRow", () => {
-  it("cancela en PayPal y marca la fila como cancelada", async () => {
+  it("cancela en PayPal y marca la fila como cancelada con fin de acceso ahora", async () => {
     mockCancel.mockResolvedValue(undefined);
     const { client, updates } = fakeSupabase();
 
@@ -53,7 +166,52 @@ describe("cancelSubscriptionRow", () => {
 
     expect(ok).toBe(true);
     expect(mockCancel).toHaveBeenCalledWith("I-1", "r");
-    expect(updates).toEqual([{ values: { status: "cancelled" }, id: "s1" }]);
+    expect(updates).toEqual([
+      { values: { status: "cancelled", current_period_end: iso(NOW) }, filters: [["eq", "id", "s1"]] },
+    ]);
+  });
+
+  it("con keepAccess guarda el próximo cobro de PayPal leído antes de cancelar", async () => {
+    const next = "2026-12-04T10:00:00Z";
+    const order: string[] = [];
+    mockGet.mockImplementation(async () => {
+      order.push("get");
+      return { status: "ACTIVE", billing_info: { next_billing_time: next } };
+    });
+    mockCancel.mockImplementation(async () => {
+      order.push("cancel");
+    });
+    const { client, updates } = fakeSupabase();
+
+    const ok = await cancelSubscriptionRow(
+      client,
+      { id: "s1", paypal_subscription_id: "I-1" },
+      "r",
+      { keepAccess: true }
+    );
+
+    expect(ok).toBe(true);
+    expect(order).toEqual(["get", "cancel"]);
+    expect(updates[0].values).toEqual({
+      status: "cancelled",
+      current_period_end: new Date(next).toISOString(),
+    });
+  });
+
+  it("con keepAccess y sin dato de PayPal usa el fin guardado si es futuro", async () => {
+    mockGet.mockRejectedValue(new Error("down"));
+    mockCancel.mockResolvedValue(undefined);
+    const { client, updates } = fakeSupabase();
+    const stored = iso(NOW + 10 * DAY);
+
+    await cancelSubscriptionRow(
+      client,
+      { id: "s1", paypal_subscription_id: "I-1", current_period_end: stored },
+      "r",
+      { keepAccess: true }
+    );
+
+    expect(updates[0].values).toEqual({ status: "cancelled", current_period_end: stored });
   });
 
   it("si PayPal ya la tenía cancelada, igual la marca", async () => {
@@ -103,7 +261,13 @@ describe("cancelSupersededSubscriptions", () => {
     expect(filters).toContainEqual(["in", "status", ["active", "past_due"]]);
     expect(filters).toContainEqual(["neq", "id", "pro"]);
     expect(mockCancel).toHaveBeenCalledWith("I-BASIC", "Cambio de plan en Agendalo");
-    expect(updates).toEqual([{ values: { status: "cancelled" }, id: "basic" }]);
+    // El plan reemplazado deja de dar acceso en el acto.
+    expect(updates).toEqual([
+      {
+        values: { status: "cancelled", current_period_end: iso(NOW) },
+        filters: [["eq", "id", "basic"]],
+      },
+    ]);
   });
 
   it("sin otras vigentes no hace nada", async () => {
@@ -113,5 +277,24 @@ describe("cancelSupersededSubscriptions", () => {
 
     expect(mockCancel).not.toHaveBeenCalled();
     expect(updates).toHaveLength(0);
+  });
+});
+
+describe("expireOtherPendingSubscriptions", () => {
+  it("caduca los demás cambios pendientes del negocio", async () => {
+    const { client, updates } = fakeSupabase();
+
+    await expireOtherPendingSubscriptions(client, "biz-1", "keep");
+
+    expect(updates).toEqual([
+      {
+        values: { status: "expired" },
+        filters: [
+          ["eq", "business_id", "biz-1"],
+          ["eq", "status", "approval_pending"],
+          ["neq", "id", "keep"],
+        ],
+      },
+    ]);
   });
 });

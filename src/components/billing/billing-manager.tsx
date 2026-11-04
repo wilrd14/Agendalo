@@ -3,8 +3,16 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { Check, Loader2, CreditCard, CheckCircle2 } from "lucide-react";
+import { Check, Loader2, CreditCard, CheckCircle2, Clock } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 
@@ -18,6 +26,18 @@ interface Subscription {
   current_period_start: string | null;
   current_period_end: string | null;
 }
+
+/** Cambio de plan iniciado pero sin aprobar en PayPal. */
+interface PendingChange {
+  id: string;
+  plan: Plan | null;
+  created_at: string | null;
+}
+
+const planName = (plan: Plan | null | undefined) => (plan === "pro" ? "Pro" : "Basic");
+
+const longDate = (iso: string) =>
+  format(new Date(iso), "d 'de' MMMM, yyyy", { locale: es });
 
 const plans: {
   id: Plan;
@@ -36,7 +56,7 @@ const plans: {
     dopPrice: "RD$5,000",
     tagline: "Para negocios que empiezan",
     features: [
-      "1 empleado (tú)",
+      "1 empleado",
       "Página pública de reservas",
       "Servicios, horarios y citas",
       "Confirmaciones y recordatorios por email",
@@ -75,13 +95,17 @@ export default function BillingManager() {
   const searchParams = useSearchParams();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [starting, setStarting] = useState<Plan | null>(null);
+  const [pending, setPending] = useState<PendingChange | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
 
   const loadSubscription = useCallback(() => {
     return fetch("/api/billing/sync", { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
-        setSubscription(data.subscription);
+        setSubscription(data.subscription ?? null);
+        setPending(data.pending ?? null);
       })
       .catch(() => {});
   }, []);
@@ -125,15 +149,23 @@ export default function BillingManager() {
     }
   };
 
+  // Antes se usaba window.confirm: el diálogo nativo bloquea la página (y en
+  // pruebas automatizadas se descarta solo), y el toast salía mientras la
+  // petición a PayPal (varios segundos) y el refresco aún corrían. Ahora el
+  // Dialog queda abierto con «Cancelando…» hasta tener la respuesta, se
+  // refresca la tarjeta y recién entonces se cierra y se lanza el toast.
   const cancelSubscription = async () => {
-    if (!confirm("¿Seguro que deseas cancelar tu suscripción?")) return;
     setCancelling(true);
     try {
       const res = await fetch("/api/billing/cancel", { method: "POST" });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Error al cancelar");
-      toast.success("Suscripción cancelada");
-      loadSubscription();
+      await loadSubscription();
+      setConfirmOpen(false);
+      toast.success("Suscripción cancelada", {
+        description: "Conservas tu plan hasta el fin del periodo pagado.",
+        duration: 8000,
+      });
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Error al cancelar";
@@ -143,9 +175,28 @@ export default function BillingManager() {
     }
   };
 
-  const activePlan = subscription?.plan;
-  const isActive =
+  const discardPending = async () => {
+    setDiscarding(true);
+    try {
+      const res = await fetch("/api/billing/discard", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Error al descartar el cambio");
+      await loadSubscription();
+      toast.success("Cambio de plan descartado");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Error al descartar el cambio");
+    } finally {
+      setDiscarding(false);
+    }
+  };
+
+  const activePlan = subscription?.plan ?? null;
+  /** La suscripción cobra (no está cancelada). */
+  const isBilling =
     subscription?.status === "active" || subscription?.status === "past_due";
+  const isCancelled = subscription?.status === "cancelled";
+  /** Hay un plan vigente (aunque esté cancelado con periodo pagado). */
+  const hasPlan = Boolean(subscription && activePlan);
   const status = statusLabel[subscription?.status ?? ""];
 
   return (
@@ -159,23 +210,28 @@ export default function BillingManager() {
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-3">
               <h2 id="current-plan-title" className="font-display text-4xl">
-                Plan {activePlan === "pro" ? "Pro" : "Basic"}
+                Plan {planName(activePlan)}
               </h2>
               <span className={`inline-flex items-center gap-1.5 text-sm font-medium ${status?.text ?? "text-foreground"}`}>
                 <span aria-hidden="true" className={`size-2 flex-none ${status?.dot ?? "bg-muted-foreground"}`} />
                 {status?.label ?? subscription.status}
               </span>
             </div>
-            {isActive && subscription.current_period_end && (
+            {isBilling && subscription.current_period_end && (
               <p className="text-sm text-muted-foreground">
                 Renueva el{" "}
                 <strong className="marker font-semibold tabular">
-                  {format(
-                    new Date(subscription.current_period_end),
-                    "d 'de' MMMM, yyyy",
-                    { locale: es }
-                  )}
+                  {longDate(subscription.current_period_end)}
                 </strong>
+              </p>
+            )}
+            {isCancelled && subscription.current_period_end && (
+              <p className="text-sm text-muted-foreground">
+                Cancelada · tienes {planName(activePlan)} hasta el{" "}
+                <strong className="marker font-semibold tabular">
+                  {longDate(subscription.current_period_end)}
+                </strong>
+                . Después tu negocio queda sin plan.
               </p>
             )}
             <p className="text-sm text-muted-foreground">
@@ -183,27 +239,72 @@ export default function BillingManager() {
               <span className="font-mono text-xs break-all">{subscription.paypal_subscription_id}</span>
             </p>
           </div>
-          {isActive && (
+          {isBilling && (
             <Button
               variant="outline"
               className="self-start border-destructive text-destructive hover:bg-destructive hover:text-paper md:self-center"
-              onClick={cancelSubscription}
+              onClick={() => setConfirmOpen(true)}
               disabled={cancelling}
             >
-              {cancelling ? "Cancelando..." : "Cancelar suscripción"}
+              Cancelar suscripción
             </Button>
           )}
+        </section>
+      )}
+
+      {/* Cambio de plan iniciado y no aprobado en PayPal */}
+      {pending?.plan && (
+        <section
+          aria-labelledby="pending-change-title"
+          className="flex flex-col gap-4 border-l-4 border-foreground bg-tone-1 px-4 py-4 md:flex-row md:items-center md:justify-between"
+        >
+          <div className="flex items-start gap-3">
+            <Clock aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
+            <div className="space-y-1">
+              <h2 id="pending-change-title" className="font-semibold text-foreground">
+                {hasPlan
+                  ? `Cambio a ${planName(pending.plan)} pendiente de aprobación`
+                  : `Plan ${planName(pending.plan)} pendiente de aprobación`}
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                {hasPlan
+                  ? `No se completó la aprobación en PayPal. Sigues con ${planName(activePlan)} y el cambio no se cobra hasta que lo apruebes.`
+                  : "No se completó la aprobación en PayPal. No se te ha cobrado nada."}{" "}
+                Caduca a las 24 horas.
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-2">
+            <Button
+              onClick={() => pending.plan && startSubscription(pending.plan)}
+              disabled={starting !== null || discarding}
+            >
+              {starting === pending.plan ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <CreditCard className="h-4 w-4" />
+              )}
+              Retomar en PayPal
+            </Button>
+            <Button
+              variant="outline"
+              onClick={discardPending}
+              disabled={starting !== null || discarding}
+            >
+              {discarding ? "Descartando..." : "Descartar"}
+            </Button>
+          </div>
         </section>
       )}
 
       {/* Planes */}
       <section aria-labelledby="plans-title">
         <h2 id="plans-title" className="mb-4 text-lg font-bold text-foreground">
-          {isActive ? "Cambiar de plan" : "Elige tu plan"}
+          {hasPlan ? "Cambiar de plan" : "Elige tu plan"}
         </h2>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {plans.map((plan) => {
-            const isCurrent = activePlan === plan.id && isActive;
+            const isCurrent = activePlan === plan.id && hasPlan;
             return (
               <article
                 key={plan.id}
@@ -240,7 +341,7 @@ export default function BillingManager() {
                 </ul>
 
                 <div className="mt-auto">
-                  {isCurrent ? (
+                  {isCurrent && isBilling ? (
                     <Button disabled variant="secondary" className="w-full">
                       <CheckCircle2 className="h-4 w-4" /> Tu plan actual
                     </Button>
@@ -257,7 +358,11 @@ export default function BillingManager() {
                       ) : (
                         <CreditCard className="h-4 w-4" />
                       )}
-                      {isActive ? `Cambiar a ${plan.name}` : `Empezar con ${plan.name}`}
+                      {isCurrent
+                        ? `Reactivar ${plan.name}`
+                        : hasPlan
+                          ? `Cambiar a ${plan.name}`
+                          : `Empezar con ${plan.name}`}
                     </Button>
                   )}
                 </div>
@@ -270,6 +375,46 @@ export default function BillingManager() {
           suscribirte aceptas los términos de la facturación recurrente mensual.
         </p>
       </section>
+
+      <Dialog
+        open={confirmOpen}
+        onOpenChange={(open) => {
+          if (!cancelling) setConfirmOpen(open);
+        }}
+      >
+        <DialogContent className="sm:max-w-md" showCloseButton={!cancelling}>
+          <DialogHeader>
+            <DialogTitle className="font-display text-3xl">
+              ¿Cancelar tu suscripción?
+            </DialogTitle>
+            <DialogDescription>
+              PayPal deja de cobrarte. Conservas el plan {planName(activePlan)}
+              {subscription?.current_period_end
+                ? ` hasta el ${longDate(subscription.current_period_end)}`
+                : " hasta el fin del periodo pagado"}
+              ; después tu negocio queda sin plan.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => setConfirmOpen(false)}
+              disabled={cancelling}
+            >
+              Mantener plan
+            </Button>
+            <Button
+              variant="outline"
+              className="border-destructive text-destructive hover:bg-destructive hover:text-paper"
+              onClick={cancelSubscription}
+              disabled={cancelling}
+            >
+              {cancelling && <Loader2 className="h-4 w-4 animate-spin" />}
+              {cancelling ? "Cancelando..." : "Sí, cancelar"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

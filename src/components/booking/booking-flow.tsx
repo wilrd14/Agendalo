@@ -14,7 +14,9 @@ import { computeEndTime } from "@/lib/currency";
 import { nowInTimezone } from "@/lib/business-time";
 import {
   getAvailableSlots,
+  getAvailableSlotsAnyEmployee,
   hasAvailabilityOnDay,
+  hasAvailabilityOnDayAnyEmployee,
   type BusyInterval,
 } from "@/lib/availability";
 import { formatMoney, formatUsd, usdEquivalent } from "@/components/booking/money";
@@ -145,30 +147,43 @@ export default function BookingFlow({
   const businessNow = nowInTimezone(business.timezone);
   const employeeId = selectedEmployee?.id ?? null;
 
-  // Próximos 30 días con horario aplicable (según el profesional elegido).
+  // «Quien esté disponible»: cualquiera de los empleados reservables (la
+  // página ya los limita al plan). Sin empleados, el horario del negocio.
+  const employeeIds = employees.map((e) => e.id);
+
+  // Próximos 30 días con horario aplicable: el del profesional elegido o, con
+  // «Quien esté disponible», el de al menos un empleado.
   const availableDates: Date[] = [];
   const [todayY, todayM, todayD] = businessNow.date.split("-").map(Number);
   const today = new Date(todayY, todayM - 1, todayD);
   for (let i = 0; i < 30; i++) {
     const date = addDays(today, i);
-    if (hasAvailabilityOnDay(availability, date.getDay(), employeeId)) {
-      availableDates.push(date);
-    }
+    const works = employeeId
+      ? hasAvailabilityOnDay(availability, date.getDay(), employeeId)
+      : hasAvailabilityOnDayAnyEmployee(availability, date.getDay(), employeeIds);
+    if (works) availableDates.push(date);
   }
 
   // Horas libres del día elegido: horario aplicable, sin horas ocupadas, sin
-  // horas ya pasadas y solo donde el servicio cabe antes del cierre.
-  const availableTimes =
+  // horas ya pasadas y solo donde el servicio cabe antes del cierre. Con
+  // empleado, solo cuentan su horario y sus citas; con «Quien esté
+  // disponible», las horas en que al menos un empleado trabaja y está libre
+  // (el servidor asigna a uno al reservar).
+  const slotParams =
     selectedDate && selectedService && busy
-      ? getAvailableSlots({
+      ? {
           availability,
           date: format(selectedDate, "yyyy-MM-dd"),
-          employeeId,
           durationMinutes: selectedService.duration_minutes,
           busy,
           now: businessNow,
-        })
-      : [];
+        }
+      : null;
+  const availableTimes = !slotParams
+    ? []
+    : employeeId
+      ? getAvailableSlots({ ...slotParams, employeeId })
+      : getAvailableSlotsAnyEmployee({ ...slotParams, employeeIds });
 
   // Consulta las horas ocupadas del día. Si falla, se ofrecen las horas del
   // horario y el servidor sigue validando el solape al reservar.
@@ -302,6 +317,12 @@ export default function BookingFlow({
 
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 409) {
+          // Esa hora ya no está libre: de vuelta a elegir hora, al día.
+          setSelectedTime(null);
+          setStep(2);
+          void loadBusy(selectedDate);
+        }
         throw new Error(data.error ?? "Error al iniciar el pago");
       }
 
@@ -374,6 +395,12 @@ export default function BookingFlow({
 
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 409) {
+          // Esa hora ya no está libre: de vuelta a elegir hora, al día.
+          setSelectedTime(null);
+          setStep(2);
+          void loadBusy(selectedDate);
+        }
         throw new Error(data.error ?? "Error al iniciar el pago del depósito");
       }
 

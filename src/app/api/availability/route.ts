@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
     const supabase = createServiceClient();
     const { data, error } = await supabase
       .from("appointments")
-      .select("start_time, end_time")
+      .select("start_time, end_time, employee_id")
       .eq("business_id", businessId)
       .eq("date", date)
       .in("status", [...BLOCKING_STATUSES])
@@ -47,6 +47,7 @@ export async function GET(req: NextRequest) {
     const busy = (data ?? []).map((a) => ({
       start: String(a.start_time).slice(0, 5),
       end: String(a.end_time).slice(0, 5),
+      employee_id: (a.employee_id as string | null) ?? null,
     }));
 
     return NextResponse.json({ busy }, { headers: NO_STORE });

@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useSupabaseBrowser } from "@/lib/use-supabase-browser";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,7 +10,13 @@ import { es } from "date-fns/locale";
 import { ArrowRight, CalendarPlus, ChevronLeft } from "lucide-react";
 import { toast } from "sonner";
 import { generateIcsFile, downloadIcsFile } from "@/lib/ics";
-import { generateTimeSlots, computeEndTime } from "@/lib/currency";
+import { computeEndTime } from "@/lib/currency";
+import { nowInTimezone } from "@/lib/business-time";
+import {
+  getAvailableSlots,
+  hasAvailabilityOnDay,
+  type BusyInterval,
+} from "@/lib/availability";
 import { formatMoney, formatUsd, usdEquivalent } from "@/components/booking/money";
 
 interface BusinessProps {
@@ -19,6 +24,8 @@ interface BusinessProps {
   name: string;
   primary_color: string | null;
   currency: string;
+  /** Zona horaria del negocio (default America/Santo_Domingo). */
+  timezone?: string | null;
 }
 
 interface Employee {
@@ -41,7 +48,7 @@ interface Availability {
   day_of_week: number;
   start_time: string;
   end_time: string;
-  employee_id?: string;
+  employee_id?: string | null;
 }
 
 interface ConfirmedAppointment {
@@ -88,7 +95,6 @@ export default function BookingFlow({
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const supabase = useSupabaseBrowser();
 
   const serviceIdFromUrl = searchParams.get("service");
   const autoSelectedService = serviceIdFromUrl
@@ -109,6 +115,9 @@ export default function BookingFlow({
   const [confirmedAppointment, setConfirmedAppointment] =
     useState<ConfirmedAppointment | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Horas ocupadas del día elegido (null mientras se consultan).
+  const [busy, setBusy] = useState<BusyInterval[] | null>(null);
+  const busyRequest = useRef(0);
 
   // Al cambiar de paso (o al confirmar) el foco va al titular del paso nuevo
   // y la vista sube: en el teléfono el cambio de paso no se pierde y el
@@ -129,92 +138,103 @@ export default function BookingFlow({
 
   const businessId = business.id;
 
-  // Generate available dates (next 30 days)
+  // "Hoy" es el del negocio, no el del navegador ni el del servidor.
+  const businessNow = nowInTimezone(business.timezone);
+  const employeeId = selectedEmployee?.id ?? null;
+
+  // Próximos 30 días con horario aplicable (según el profesional elegido).
   const availableDates: Date[] = [];
-  const today = new Date();
+  const [todayY, todayM, todayD] = businessNow.date.split("-").map(Number);
+  const today = new Date(todayY, todayM - 1, todayD);
   for (let i = 0; i < 30; i++) {
     const date = addDays(today, i);
-    const dayOfWeek = date.getDay();
-    const avail = availability.find(
-      (a) => a.day_of_week === dayOfWeek
-    );
-    if (avail) {
+    if (hasAvailabilityOnDay(availability, date.getDay(), employeeId)) {
       availableDates.push(date);
     }
   }
 
-  // Generate available times for selected date
-  const getAvailableTimes = (): string[] => {
-    if (!selectedDate) return [];
-    const dayOfWeek = selectedDate.getDay();
-    const avail = availability.find(
-      (a) => a.day_of_week === dayOfWeek && (!selectedEmployee || a.employee_id === selectedEmployee.id)
-    );
-    if (!avail || !selectedService) return [];
+  // Horas libres del día elegido: horario aplicable, sin horas ocupadas, sin
+  // horas ya pasadas y solo donde el servicio cabe antes del cierre.
+  const availableTimes =
+    selectedDate && selectedService && busy
+      ? getAvailableSlots({
+          availability,
+          date: format(selectedDate, "yyyy-MM-dd"),
+          employeeId,
+          durationMinutes: selectedService.duration_minutes,
+          busy,
+          now: businessNow,
+        })
+      : [];
 
-    return generateTimeSlots(
-      avail.start_time,
-      avail.end_time,
-      selectedService.duration_minutes
-    );
+  // Consulta las horas ocupadas del día. Si falla, se ofrecen las horas del
+  // horario y el servidor sigue validando el solape al reservar.
+  const loadBusy = async (date: Date) => {
+    const requestId = ++busyRequest.current;
+    setBusy(null);
+    let intervals: BusyInterval[] = [];
+    try {
+      const params = new URLSearchParams({
+        businessId,
+        date: format(date, "yyyy-MM-dd"),
+      });
+      const res = await fetch(`/api/availability?${params}`, { cache: "no-store" });
+      if (res?.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.busy)) intervals = data.busy;
+      }
+    } catch (err) {
+      console.error("Error consultando disponibilidad:", err);
+    }
+    if (requestId === busyRequest.current) setBusy(intervals);
   };
-
-  const availableTimes = getAvailableTimes();
 
   const handleConfirm = async () => {
     if (!selectedService || !selectedDate || !selectedTime) return;
     setLoading(true);
     setErrorMessage(null);
 
-    const endTime = computeEndTime(selectedTime, selectedService.duration_minutes);
-
     const dateStr = format(selectedDate, "yyyy-MM-dd");
 
     try {
-      let clientId: string | null = null;
-
-      const { data: { user } } = await supabase.auth.getUser();
-
-      if (user) {
-        clientId = user.id;
-      } else {
-        // Create account for guest client using email + a disposable token
-        const { data, error } = await supabase.auth.signUp({
-          email: clientEmail,
-          password: crypto.randomUUID().slice(0, 20),
-          options: { data: { full_name: clientName } },
-        });
-        if (error) throw error;
-        if (data.user) {
-          clientId = data.user.id;
-        }
-      }
-
-      if (!clientId) {
-        throw new Error("No se pudo identificar al cliente");
-      }
-
-      const { data: insertedAppt, error: insertError } = await supabase
-        .from("appointments")
-        .insert({
-          business_id: businessId,
-          service_id: selectedService.id,
-          employee_id: selectedEmployee?.id || null,
-          client_id: clientId,
+      const res = await fetch("/api/appointments/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          businessId,
+          serviceId: selectedService.id,
+          employeeId,
           date: dateStr,
-          start_time: selectedTime,
-          end_time: endTime,
-          status: "pending",
-          notes: notes || null,
-          cancel_token: crypto.randomUUID(),
-        })
-        .select("id, cancel_token")
-        .single();
+          startTime: selectedTime,
+          clientName,
+          clientEmail,
+          clientPhone: clientPhone || undefined,
+          notes: notes || undefined,
+        }),
+      });
+      const insertedAppt = await res.json().catch(() => null);
 
-      if (insertError) throw insertError;
+      if (!res.ok) {
+        const message: string =
+          insertedAppt?.error ?? "No se pudo reservar la cita, intenta de nuevo.";
+        if (res.status === 409) {
+          // Alguien tomó esa hora: de vuelta a elegir hora, con la
+          // disponibilidad al día.
+          setSelectedTime(null);
+          setStep(2);
+          void loadBusy(selectedDate);
+        }
+        setErrorMessage(message);
+        toast.error(message);
+        return;
+      }
 
-      const cancelUrl = insertedAppt
-        ? `${window.location.origin}/cancelar/${insertedAppt.cancel_token}`
+      const endTime: string =
+        insertedAppt?.endTime ??
+        computeEndTime(selectedTime, selectedService.duration_minutes);
+
+      const cancelUrl = insertedAppt?.cancelToken
+        ? `${window.location.origin}/cancelar/${insertedAppt.cancelToken}`
         : undefined;
 
       // Send confirmation email (best-effort, don't block)
@@ -259,8 +279,10 @@ export default function BookingFlow({
       setStep(4);
       toast.success("Cita reservada correctamente");
     } catch (err) {
+      // Error de red u otro imprevisto: mensaje en español, sin detalles.
+      console.error("Error al reservar:", err);
       const message =
-        err instanceof Error ? err.message : "Error al reservar";
+        "No se pudo reservar la cita. Revisa tu conexión e intenta de nuevo.";
       setErrorMessage(message);
       toast.error(message);
     } finally {
@@ -719,7 +741,11 @@ export default function BookingFlow({
                         key={emp?.id ?? "cualquiera"}
                         type="button"
                         aria-pressed={selected}
-                        onClick={() => setSelectedEmployee(emp)}
+                        onClick={() => {
+                          setSelectedEmployee(emp);
+                          setSelectedTime(null);
+                          setErrorMessage(null);
+                        }}
                         className={`min-h-11 px-4 text-base font-semibold transition-colors ${
                           selected
                             ? "bg-foreground text-background"
@@ -751,6 +777,8 @@ export default function BookingFlow({
                         onClick={() => {
                           setSelectedDate(date);
                           setSelectedTime(null);
+                          setErrorMessage(null);
+                          void loadBusy(date);
                         }}
                         className={`flex min-h-[84px] w-[68px] shrink-0 snap-start flex-col items-center justify-center gap-0.5 transition-colors sm:w-auto ${
                           selected
@@ -775,8 +803,20 @@ export default function BookingFlow({
 
             <fieldset>
               <legend className="mb-3 text-lg font-bold">Hora</legend>
+              {errorMessage && (
+                <p
+                  role="alert"
+                  className="mb-3 border-l-4 border-destructive bg-background px-4 py-3 text-sm font-semibold text-destructive"
+                >
+                  {errorMessage}
+                </p>
+              )}
               {selectedDate ? (
-                availableTimes.length > 0 ? (
+                busy === null ? (
+                  <p className="bg-tone-1 px-5 py-6 text-base text-muted-foreground" aria-live="polite">
+                    Buscando horas libres…
+                  </p>
+                ) : availableTimes.length > 0 ? (
                   <div className="grid grid-cols-3 gap-1 sm:grid-cols-4 md:grid-cols-6">
                     {availableTimes.map((time) => {
                       const selected = selectedTime === time;
@@ -785,7 +825,10 @@ export default function BookingFlow({
                           key={time}
                           type="button"
                           aria-pressed={selected}
-                          onClick={() => setSelectedTime(time)}
+                          onClick={() => {
+                            setSelectedTime(time);
+                            setErrorMessage(null);
+                          }}
                           className={`min-h-12 text-lg font-bold tabular transition-colors ${
                             selected
                               ? "bg-primary text-primary-foreground"
@@ -831,7 +874,10 @@ export default function BookingFlow({
                 size="icon"
                 className="-ml-2 size-11 shrink-0"
                 aria-label="Cambiar día u hora"
-                onClick={() => setStep(2)}
+                onClick={() => {
+                  setErrorMessage(null);
+                  setStep(2);
+                }}
               >
                 <ChevronLeft className="size-6" />
               </Button>

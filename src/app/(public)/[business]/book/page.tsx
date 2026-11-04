@@ -106,6 +106,7 @@ export default async function BookPage({
     name: businessData.name,
     primary_color: businessData.primary_color,
     currency: businessData.currency,
+    timezone: businessData.timezone,
   };
 
   return (

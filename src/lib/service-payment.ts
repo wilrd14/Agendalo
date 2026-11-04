@@ -4,6 +4,9 @@ import { sendEmail } from "@/lib/resend/send-email";
 import { appointmentConfirmationEmail } from "@/lib/resend/email-templates";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
+import { isPastSlot } from "@/lib/availability";
+import { nowInTimezone } from "@/lib/business-time";
+import { hasOverlappingAppointment, resolveClientIdByEmail } from "@/lib/booking";
 
 export interface CaptureResult {
   success: boolean;
@@ -61,31 +64,37 @@ export async function finalizePaypalPayment(
     return { success: false, error: "La sesión de pago expiró" };
   }
 
-  // M-4: don't allow booking a slot that has already passed.
-  const appointmentStart = new Date(
-    `${session.appointment_date}T${session.start_time}`
-  );
-  if (!Number.isNaN(appointmentStart.getTime()) && appointmentStart < new Date()) {
+  // Nombre y zona horaria del negocio: la zona decide si la cita ya pasó
+  // (el servidor corre en UTC) y el nombre va en el email de confirmación.
+  const { data: business } = await supabase
+    .from("businesses")
+    .select("name, timezone")
+    .eq("id", session.business_id)
+    .maybeSingle();
+
+  // M-4: don't allow booking a slot that has already passed, measured in the
+  // business' timezone (not the server's).
+  if (
+    isPastSlot(
+      session.appointment_date,
+      session.start_time,
+      nowInTimezone(business?.timezone)
+    )
+  ) {
     return { success: false, error: "La fecha de la cita ya pasó" };
   }
 
   // M-4: reject if there's already a confirmed/pending appointment for the
-  // same business + date + overlapping time range. Simple overlap query
-  // (no DB exclusion constraint) — good enough given no employee_id is
-  // tracked on payment_sessions today.
-  // TODO(seguridad/DB): considerar un exclusion constraint en Postgres para
-  // garantizar esto a nivel de base de datos y no solo aplicación.
-  const { data: overlapping } = await supabase
-    .from("appointments")
-    .select("id")
-    .eq("business_id", session.business_id)
-    .eq("date", session.appointment_date)
-    .in("status", ["pending", "confirmed"])
-    .lt("start_time", session.end_time)
-    .gt("end_time", session.start_time)
-    .limit(1);
+  // same business + date + overlapping time range (a nivel negocio). La
+  // migración 0021 añade un exclusion constraint que lo garantiza en la base.
+  const overlapping = await hasOverlappingAppointment(supabase, {
+    businessId: session.business_id,
+    date: session.appointment_date,
+    startTime: session.start_time,
+    endTime: session.end_time,
+  });
 
-  if (overlapping && overlapping.length > 0) {
+  if (overlapping) {
     return {
       success: false,
       error: "Ese horario ya no está disponible, elige otro.",
@@ -107,41 +116,19 @@ export async function finalizePaypalPayment(
   }
 
   // Resolve the client user by email (create if needed with service role).
-  // TODO(seguridad): esto crea una cuenta de usuario real (auth.users) para
-  // cualquier email que llegue en el checkout de invitado, sin verificar
-  // que su dueño la solicitó. Es un riesgo de creación de cuentas no
-  // solicitadas; fuera de alcance de este fix (requiere volver
-  // appointments.client_id nullable y tocar todo el flujo de clientes).
-  let clientId: string | null = null;
-  const email = session.client_email?.toLowerCase();
-  if (email) {
-    const { data: existing } = await supabase
-      .from("users")
-      .select("id")
-      .eq("email", email)
-      .maybeSingle();
-    if (existing) {
-      clientId = existing.id;
-    } else {
-      const { data: createdUser, error: createUserErr } =
-        await supabase.auth.admin.createUser({
-          email,
-          password: crypto.randomUUID().slice(0, 20),
-          email_confirm: true,
-          user_metadata: { full_name: session.client_name },
-        });
-      // The on_auth_user_created trigger populates public.users automatically
-      if (!createUserErr && createdUser.user) {
-        clientId = createdUser.user.id;
-      }
-    }
-  }
+  // Ver el TODO(seguridad) en resolveClientIdByEmail.
+  const clientId = await resolveClientIdByEmail(
+    supabase,
+    session.client_email,
+    session.client_name
+  );
 
-  // Load service name + business name (for the confirmation email).
-  const [{ data: service }, { data: business }] = await Promise.all([
-    supabase.from("services").select("name").eq("id", session.service_id).maybeSingle(),
-    supabase.from("businesses").select("name").eq("id", session.business_id).maybeSingle(),
-  ]);
+  // Load service name (for the confirmation email).
+  const { data: service } = await supabase
+    .from("services")
+    .select("name")
+    .eq("id", session.service_id)
+    .maybeSingle();
 
   // Sesiones creadas antes de esta migración no tienen session_type; se
   // tratan como pago completo ('full').

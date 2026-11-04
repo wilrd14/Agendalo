@@ -201,6 +201,48 @@ describe("finalizePaypalPayment", () => {
     expect(result.error).toMatch(/pasó/);
   });
 
+  it("mide si la cita ya pasó en la zona del negocio, no en la del servidor", async () => {
+    // 01:30 UTC del 5 nov = 21:30 del 4 nov en Santo Domingo (UTC-4).
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-05T01:30:00Z"));
+    try {
+      const at = (start_time: string) =>
+        setQueries({
+          payment_sessions: {
+            maybeSingle: vi.fn().mockResolvedValue({
+              data: {
+                ...session,
+                appointment_date: "2026-11-04",
+                start_time,
+                end_time: "23:00",
+                expires_at: null,
+              },
+              error: null,
+            }),
+          },
+          businesses: {
+            maybeSingle: vi.fn().mockResolvedValue({
+              data: { name: "Mi Negocio", timezone: "America/Santo_Domingo" },
+              error: null,
+            }),
+          },
+        });
+
+      at("21:00");
+      const past = await finalizePaypalPayment("sess-1", "ORD-X");
+      expect(past.error).toMatch(/pasó/);
+
+      // 22:00 del 4 nov aún no llega en RD (en UTC ya habría pasado).
+      at("22:00");
+      mockCapture.mockResolvedValueOnce({ captureId: "C", status: "DECLINED", amount: {} });
+      const future = await finalizePaypalPayment("sess-1", "ORD-X");
+      expect(future.error).not.toMatch(/pasó/);
+      expect(mockCapture).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("rechaza si ya existe una cita solapada (M-4)", async () => {
     setQueries({
       payment_sessions: {

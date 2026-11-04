@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { configure, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { format } from "date-fns";
-import { es } from "date-fns/locale";
 
 const { mockSave, mockAutoTable } = vi.hoisted(() => ({
   mockSave: vi.fn(),

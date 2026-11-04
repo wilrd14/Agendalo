@@ -1,9 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { useSupabaseBrowser } from "@/lib/use-supabase-browser";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { DepositTag, StatusTag, shortTime } from "@/components/appointments/status-tag";
 import { toast } from "sonner";
 import { addDays, format } from "date-fns";
@@ -11,23 +20,38 @@ import { es } from "date-fns/locale";
 import { Check, X, CheckCheck, DollarSign, Banknote, Search } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
-
-type AppointmentStatus = "pending" | "confirmed" | "cancelled" | "completed";
+import { formatMoney } from "@/lib/money";
+import {
+  balanceDue,
+  canComplete,
+  canReactivate,
+  isFullyPaid,
+  type AppointmentStatus,
+  type BusinessNow,
+  type DepositStatus,
+} from "@/lib/appointment-rules";
 
 interface Service {
-  id: string;
+  id?: string;
   name: string;
   price: number;
   currency: string;
 }
 
 interface Client {
-  id: string;
+  id?: string;
   full_name: string;
   email: string;
+  phone?: string | null;
 }
 
-type DepositStatus = "unpaid" | "paid" | "refunded";
+interface AppointmentPayment {
+  amount: number;
+  currency: string;
+  status: string;
+  is_deposit: boolean;
+  method?: string;
+}
 
 interface Appointment {
   id: string;
@@ -43,7 +67,11 @@ interface Appointment {
   users: Client | null;
   deposit_amount: number | null;
   deposit_status: DepositStatus | null;
+  cancellation_reason?: string | null;
+  payments?: AppointmentPayment[] | null;
 }
+
+type PaymentMethod = "transfer" | "cash";
 
 // La forma visual de cada estado vive en StatusTag (status-tag.tsx).
 const statusConfig: Record<AppointmentStatus, { label: string }> = {
@@ -60,149 +88,215 @@ const statusOrder: AppointmentStatus[] = [
   "cancelled",
 ];
 
+const methodOptions: { value: PaymentMethod; label: string }[] = [
+  { value: "transfer", label: "Transferencia" },
+  { value: "cash", label: "Efectivo" },
+];
+
+/** Llama a la ruta del panel; devuelve el JSON o lanza el error legible. */
+async function postAction(id: string, body: Record<string, unknown>) {
+  const res = await fetch(`/api/panel/appointments/${id}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(json?.error || "No se pudo guardar el cambio");
+  }
+  return json;
+}
+
+function browserNow(): BusinessNow {
+  return { date: format(new Date(), "yyyy-MM-dd"), time: format(new Date(), "HH:mm") };
+}
+
 export default function AppointmentsManager({
   initialAppointments,
   today,
+  now: nowProp,
   publicUrl,
 }: {
   initialAppointments: Appointment[];
   /** "YYYY-MM-DD" en la zona horaria del negocio; si falta, se usa la del navegador. */
   today?: string;
+  /** Fecha y hora actuales en la zona del negocio (para Completar/Reactivar). */
+  now?: BusinessNow;
   /** Ruta de la página pública de reservas, para el estado vacío. */
   publicUrl?: string;
 }) {
-  const supabase = useSupabaseBrowser();
   const [appointments, setAppointments] = useState<Appointment[]>(
     initialAppointments
   );
   const [filter, setFilter] = useState<"all" | AppointmentStatus>("all");
   const [search, setSearch] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
 
-  const updateStatus = async (
+  // Diálogos
+  const [cancelTarget, setCancelTarget] = useState<Appointment | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
+  const [refundTarget, setRefundTarget] = useState<Appointment | null>(null);
+  const [payTarget, setPayTarget] = useState<Appointment | null>(null);
+  const [payAmount, setPayAmount] = useState("");
+  const [payMethod, setPayMethod] = useState<PaymentMethod>("transfer");
+
+  const now: BusinessNow = nowProp ?? (today ? { date: today, time: browserNow().time } : browserNow());
+  const todayIso = today ?? now.date;
+
+  const patchAppointment = (id: string, patch: Partial<Appointment>) =>
+    setAppointments((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, ...patch } : a))
+    );
+
+  const run = async (
     appointment: Appointment,
+    body: Record<string, unknown>,
+    onOk: (json: Record<string, unknown>) => void
+  ): Promise<boolean> => {
+    setBusyId(appointment.id);
+    try {
+      const json = await postAction(appointment.id, body);
+      onOk(json);
+      return true;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Error al actualizar cita");
+      return false;
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const changeStatus = (
+    appointment: Appointment,
+    action: "confirm" | "complete" | "reactivate",
     status: AppointmentStatus
-  ) => {
-    try {
-      const { error } = await supabase
-        .from("appointments")
-        .update({ status })
-        .eq("id", appointment.id);
-
-      if (error) throw error;
-      setAppointments((prev) =>
-        prev.map((a) => (a.id === appointment.id ? { ...a, status } : a))
-      );
-      toast.success(`Cita ${statusConfig[status].label.toLowerCase()}`);
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Error al actualizar cita";
-      toast.error(message);
-    }
-  };
-
-  // QA-5: the "refunded" deposit status was previously unreachable — there
-  // was no UI action to set it, only 'unpaid' -> 'paid' via the online
-  // deposit flow. This is a manual action (not automatic on cancel) since
-  // the actual refund happens outside Agendalo (PayPal dashboard); we just
-  // let the owner record that it happened.
-  const markDepositRefunded = async (appointment: Appointment) => {
-    const confirmed = window.confirm(
-      "¿Confirmas que ya reembolsaste el depósito de esta cita por PayPal? Esto solo actualiza el registro, no procesa el reembolso."
-    );
-    if (!confirmed) return;
-
-    try {
-      const { error } = await supabase
-        .from("appointments")
-        .update({ deposit_status: "refunded" })
-        .eq("id", appointment.id);
-
-      if (error) throw error;
-      setAppointments((prev) =>
-        prev.map((a) =>
-          a.id === appointment.id ? { ...a, deposit_status: "refunded" } : a
-        )
-      );
-      toast.success("Depósito marcado como reembolsado");
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Error al actualizar el depósito";
-      toast.error(message);
-    }
-  };
-
-  const registerPayment = async (appointment: Appointment) => {
-    const price = Number(appointment.services?.price);
-    if (!price && price !== 0) {
-      toast.error("Este servicio no tiene un precio definido");
-      return;
-    }
-    const amount = window.prompt(
-      `Monto del pago en ${appointment.services?.currency ?? "DOP"}?`,
-      String(price)
-    );
-    if (!amount) return;
-
-    const parsedAmount = Number(amount);
-    if (Number.isNaN(parsedAmount) || parsedAmount < 0) {
-      toast.error("Monto inválido");
-      return;
-    }
-
-    try {
-      const { error } = await supabase.from("payments").insert({
-        business_id: appointment.business_id,
-        appointment_id: appointment.id,
-        amount: parsedAmount,
-        currency: appointment.services?.currency ?? "DOP",
-        method: "transfer",
-        status: "completed",
+  ) =>
+    run(appointment, { action }, (json) => {
+      patchAppointment(appointment.id, {
+        status,
+        ...(status === "pending" ? { cancellation_reason: null } : {}),
       });
+      const label = `Cita ${statusConfig[status].label.toLowerCase()}`;
+      toast.success(
+        action === "confirm" && json.emailSent
+          ? `${label}. Le avisamos al cliente por correo.`
+          : label
+      );
+    });
 
-      if (error) throw error;
-      toast.success("Pago registrado correctamente");
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Error al registrar pago";
-      toast.error(message);
-    }
+  const openCancel = (appointment: Appointment) => {
+    setCancelReason("");
+    setCancelTarget(appointment);
+  };
+
+  const submitCancel = async () => {
+    if (!cancelTarget) return;
+    const reason = cancelReason.trim();
+    const ok = await run(
+      cancelTarget,
+      { action: "cancel", ...(reason ? { reason } : {}) },
+      (json) => {
+        patchAppointment(cancelTarget.id, {
+          status: "cancelled",
+          cancellation_reason: reason || null,
+        });
+        toast.success(
+          json.emailSent
+            ? "Cita cancelada. Le avisamos al cliente por correo."
+            : "Cita cancelada"
+        );
+      }
+    );
+    if (ok) setCancelTarget(null);
+  };
+
+  // QA-5: el reembolso ocurre fuera de Agendalo (PayPal); aquí solo se
+  // registra, y el servidor también marca el pago del depósito como
+  // reembolsado para que deje de sumar en ingresos.
+  const submitRefund = async () => {
+    if (!refundTarget) return;
+    const target = refundTarget;
+    const ok = await run(target, { action: "refund-deposit" }, () => {
+      patchAppointment(target.id, {
+        deposit_status: "refunded",
+        payments: (target.payments ?? []).map((p) =>
+          p.is_deposit && p.status === "completed" ? { ...p, status: "refunded" } : p
+        ),
+      });
+      toast.success("Depósito marcado como reembolsado");
+    });
+    if (ok) setRefundTarget(null);
+  };
+
+  const openPayment = (appointment: Appointment) => {
+    const due = balanceDue(appointment);
+    setPayAmount(due > 0 ? String(due) : "");
+    setPayMethod("transfer");
+    setPayTarget(appointment);
+  };
+
+  const payDue = payTarget ? balanceDue(payTarget) : 0;
+  const parsedPay = Number(payAmount.replace(",", "."));
+  const payError = !payTarget
+    ? null
+    : payAmount.trim() === "" || !Number.isFinite(parsedPay) || parsedPay <= 0
+      ? "Escribe un monto mayor que cero."
+      : parsedPay > payDue
+        ? `No puede superar el saldo pendiente (${formatMoney(payDue, payTarget.services?.currency ?? "DOP")}).`
+        : null;
+
+  const submitPayment = async () => {
+    if (!payTarget || payError) return;
+    const target = payTarget;
+    const amount = Math.round(parsedPay * 100) / 100;
+    const ok = await run(
+      target,
+      { action: "register-payment", amount, method: payMethod },
+      (json) => {
+        const payment = (json.payment as AppointmentPayment | undefined) ?? {
+          amount,
+          currency: target.services?.currency ?? "DOP",
+          status: "completed",
+          is_deposit: false,
+          method: payMethod,
+        };
+        patchAppointment(target.id, {
+          payments: [...(target.payments ?? []), payment],
+        });
+        toast.success("Pago registrado correctamente");
+      }
+    );
+    if (ok) setPayTarget(null);
+  };
+
+  const matchesSearch = (a: Appointment) => {
+    if (!search) return true;
+    const q = search.toLowerCase();
+    return (
+      a.users?.full_name?.toLowerCase().includes(q) ||
+      a.users?.email?.toLowerCase().includes(q) ||
+      a.users?.phone?.toLowerCase().includes(q) ||
+      a.services?.name?.toLowerCase().includes(q)
+    );
   };
 
   const filtered = appointments
     .filter((a) => (filter === "all" ? true : a.status === filter))
-    .filter((a) => {
-      if (!search) return true;
-      const q = search.toLowerCase();
-      return (
-      a.users?.full_name?.toLowerCase().includes(q) ||
-      a.users?.email?.toLowerCase().includes(q) ||
-        a.services?.name?.toLowerCase().includes(q)
-      );
-    })
+    .filter(matchesSearch)
     .sort((a, b) => {
-      // Sort by date & time, pending/confirmed first
       const aKey = `${a.date} ${a.start_time}`;
       const bKey = `${b.date} ${b.start_time}`;
       return aKey.localeCompare(bKey);
     });
 
   // Cuentas por estado: siguen a la búsqueda para que cada filtro diga la verdad.
-  const searched = appointments.filter((a) => {
-    if (!search) return true;
-    const q = search.toLowerCase();
-    return (
-      a.users?.full_name?.toLowerCase().includes(q) ||
-      a.users?.email?.toLowerCase().includes(q) ||
-      a.services?.name?.toLowerCase().includes(q)
-    );
-  });
+  const searched = appointments.filter(matchesSearch);
   const countFor = (status: "all" | AppointmentStatus) =>
     status === "all"
       ? searched.length
       : searched.filter((a) => a.status === status).length;
   const pendingCount = countFor("pending");
 
-  const todayIso = today ?? format(new Date(), "yyyy-MM-dd");
   const tomorrowIso = format(
     addDays(new Date(todayIso + "T00:00:00"), 1),
     "yyyy-MM-dd"
@@ -234,6 +328,15 @@ export default function AppointmentsManager({
 
   // 40px de alto en el teléfono (dedo), 32px en escritorio (lista densa).
   const actionSize = "h-10 md:h-8 md:px-3 md:text-[0.8rem]";
+
+  const describe = (a: Appointment | null) =>
+    a
+      ? `${a.services?.name ?? "Servicio"} · ${a.users?.full_name ?? "Cliente"} · ${format(
+          new Date(a.date + "T00:00:00"),
+          "EEEE d 'de' MMMM",
+          { locale: es }
+        )}, ${shortTime(a.start_time)}`
+      : "";
 
   return (
     <div className="space-y-6">
@@ -363,6 +466,9 @@ export default function AppointmentsManager({
                       appointment.status === "pending" ||
                       appointment.status === "confirmed";
                     const dim = pastDay || appointment.status === "cancelled";
+                    const paid =
+                      appointment.status !== "cancelled" && isFullyPaid(appointment);
+                    const busy = busyId === appointment.id;
 
                     return (
                       <li
@@ -406,6 +512,17 @@ export default function AppointmentsManager({
                                 {appointment.users.email}
                               </span>
                             )}
+                            {appointment.users?.phone && (
+                              <span className="text-muted-foreground">
+                                {" · "}
+                                <a
+                                  href={`tel:${appointment.users.phone}`}
+                                  className="tabular underline"
+                                >
+                                  {appointment.users.phone}
+                                </a>
+                              </span>
+                            )}
                           </p>
                           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                             <StatusTag status={appointment.status} />
@@ -414,7 +531,19 @@ export default function AppointmentsManager({
                               appointment.deposit_status && (
                                 <DepositTag status={appointment.deposit_status} />
                               )}
+                            {paid && (
+                              <span className="inline-flex h-6 flex-none items-center gap-1 whitespace-nowrap border border-foreground px-2 text-xs font-semibold text-foreground">
+                                <Check aria-hidden className="h-3 w-3" /> Pagado
+                              </span>
+                            )}
                           </div>
+                          {appointment.status === "cancelled" &&
+                            appointment.cancellation_reason && (
+                              <p className="text-sm">
+                                <span className="font-semibold">Motivo: </span>
+                                {appointment.cancellation_reason}
+                              </p>
+                            )}
                           {appointment.notes && (
                             <p className="bg-muted px-3 py-2 text-sm text-foreground">
                               <span className="font-semibold">Nota: </span>
@@ -430,20 +559,22 @@ export default function AppointmentsManager({
                               {isPending && (
                                 <Button
                                   variant="ink"
+                                  disabled={busy}
                                   className={cn(actionSize, "flex-1 md:flex-none")}
                                   onClick={() =>
-                                    updateStatus(appointment, "confirmed")
+                                    changeStatus(appointment, "confirm", "confirmed")
                                   }
                                 >
                                   <Check className="mr-1 h-4 w-4" /> Confirmar
                                 </Button>
                               )}
-                              {appointment.status === "confirmed" && (
+                              {canComplete(appointment, now) && (
                                 <Button
                                   variant="outline"
+                                  disabled={busy}
                                   className={cn(actionSize, "flex-1 md:flex-none")}
                                   onClick={() =>
-                                    updateStatus(appointment, "completed")
+                                    changeStatus(appointment, "complete", "completed")
                                   }
                                 >
                                   <CheckCheck className="mr-1 h-4 w-4" /> Completar
@@ -451,23 +582,24 @@ export default function AppointmentsManager({
                               )}
                               <Button
                                 variant="ghost"
+                                disabled={busy}
                                 className={cn(
                                   actionSize,
                                   "text-destructive hover:text-destructive"
                                 )}
-                                onClick={() =>
-                                  updateStatus(appointment, "cancelled")
-                                }
+                                onClick={() => openCancel(appointment)}
                               >
                                 <X className="mr-1 h-4 w-4" /> Cancelar
                               </Button>
                             </>
                           )}
-                          {appointment.status === "completed" && (
+                          {appointment.status === "completed" &&
+                            balanceDue(appointment) > 0 && (
                             <Button
                               variant="outline"
+                              disabled={busy}
                               className={cn(actionSize, "flex-1 md:flex-none")}
-                              onClick={() => registerPayment(appointment)}
+                              onClick={() => openPayment(appointment)}
                             >
                               <DollarSign className="mr-1 h-4 w-4" /> Registrar pago
                             </Button>
@@ -476,25 +608,26 @@ export default function AppointmentsManager({
                             appointment.deposit_status === "paid" && (
                               <Button
                                 variant="outline"
+                                disabled={busy}
                                 className={cn(actionSize, "flex-1 md:flex-none")}
-                                onClick={() => markDepositRefunded(appointment)}
+                                onClick={() => setRefundTarget(appointment)}
                               >
                                 <Banknote className="mr-1 h-4 w-4" /> Marcar depósito
                                 como reembolsado
                               </Button>
                             )}
-                          {appointment.status !== "pending" &&
-                            appointment.status !== "confirmed" && (
-                              <Button
-                                variant="ghost"
-                                onClick={() =>
-                                  updateStatus(appointment, "pending")
-                                }
-                                className={cn(actionSize, "flex-1 md:flex-none")}
-                              >
-                                Reactivar como pendiente
-                              </Button>
-                            )}
+                          {canReactivate(appointment, now) && (
+                            <Button
+                              variant="ghost"
+                              disabled={busy}
+                              onClick={() =>
+                                changeStatus(appointment, "reactivate", "pending")
+                              }
+                              className={cn(actionSize, "flex-1 md:flex-none")}
+                            >
+                              Reactivar como pendiente
+                            </Button>
+                          )}
                         </div>
                       </li>
                     );
@@ -505,6 +638,164 @@ export default function AppointmentsManager({
           })}
         </div>
       )}
+
+      {/* Cancelar cita */}
+      <Dialog
+        open={cancelTarget !== null}
+        onOpenChange={(open) => !open && setCancelTarget(null)}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display text-3xl">Cancelar cita</DialogTitle>
+            <DialogDescription className="first-letter:uppercase">
+              {describe(cancelTarget)}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="cancel-reason">Motivo (opcional)</Label>
+            <Textarea
+              id="cancel-reason"
+              value={cancelReason}
+              maxLength={500}
+              rows={3}
+              onChange={(e) => setCancelReason(e.target.value)}
+              placeholder="Ej.: se nos presentó una emergencia"
+              aria-describedby="cancel-reason-hint"
+            />
+            <p id="cancel-reason-hint" className="text-sm text-muted-foreground">
+              Le enviaremos un correo al cliente con el aviso
+              {cancelReason.trim() ? " y este motivo" : ""}.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCancelTarget(null)}>
+              Volver
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={submitCancel}
+              disabled={busyId !== null}
+            >
+              {busyId ? "Cancelando..." : "Cancelar cita"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Reembolso de depósito */}
+      <Dialog
+        open={refundTarget !== null}
+        onOpenChange={(open) => !open && setRefundTarget(null)}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display text-3xl">
+              Depósito reembolsado
+            </DialogTitle>
+            <DialogDescription>
+              ¿Ya reembolsaste el depósito
+              {refundTarget?.deposit_amount
+                ? ` de ${formatMoney(refundTarget.deposit_amount, refundTarget.services?.currency ?? "DOP")}`
+                : ""}{" "}
+              por PayPal? Esto solo actualiza el registro: el pago deja de
+              contar en tus ingresos. No procesa el reembolso.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRefundTarget(null)}>
+              Volver
+            </Button>
+            <Button onClick={submitRefund} disabled={busyId !== null}>
+              {busyId ? "Guardando..." : "Sí, ya lo reembolsé"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Registrar pago */}
+      <Dialog
+        open={payTarget !== null}
+        onOpenChange={(open) => !open && setPayTarget(null)}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display text-3xl">Registrar pago</DialogTitle>
+            <DialogDescription className="first-letter:uppercase">
+              {describe(payTarget)}
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitPayment();
+            }}
+          >
+            <p className="text-sm">
+              Saldo pendiente:{" "}
+              <span className="font-semibold tabular">
+                {formatMoney(payDue, payTarget?.services?.currency ?? "DOP")}
+              </span>
+            </p>
+            <div className="space-y-2">
+              <Label htmlFor="pay-amount">
+                Monto ({payTarget?.services?.currency ?? "DOP"})
+              </Label>
+              <Input
+                id="pay-amount"
+                type="number"
+                inputMode="decimal"
+                min={0.01}
+                step={0.01}
+                max={payDue}
+                className="tabular"
+                value={payAmount}
+                aria-invalid={payError ? true : undefined}
+                aria-describedby={payError ? "pay-amount-error" : undefined}
+                onChange={(e) => setPayAmount(e.target.value)}
+              />
+              {payError && (
+                <p id="pay-amount-error" className="text-sm text-destructive">
+                  {payError}
+                </p>
+              )}
+            </div>
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Método</legend>
+              <div role="radiogroup" aria-label="Método de pago" className="flex gap-2">
+                {methodOptions.map((m) => {
+                  const selected = payMethod === m.value;
+                  return (
+                    <button
+                      key={m.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setPayMethod(m.value)}
+                      className={cn(
+                        "h-11 flex-1 border px-4 text-sm font-semibold transition-colors",
+                        selected
+                          ? "border-foreground bg-foreground text-background"
+                          : "border-input bg-card text-foreground hover:border-foreground"
+                      )}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setPayTarget(null)}>
+                Volver
+              </Button>
+              <Button type="submit" disabled={busyId !== null || payError !== null}>
+                {busyId ? "Guardando..." : "Registrar pago"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

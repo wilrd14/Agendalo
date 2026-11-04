@@ -1,19 +1,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { configure, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { configure, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 
-// Supabase query builder encadenable: from().update().eq() / from().insert()
-const { mockFrom, mockUpdate, mockEq, mockInsert } = vi.hoisted(() => {
-  const mockEq = vi.fn();
-  const mockUpdate = vi.fn(() => ({ eq: mockEq }));
-  const mockInsert = vi.fn();
-  const mockFrom = vi.fn(() => ({ update: mockUpdate, insert: mockInsert }));
-  return { mockFrom, mockUpdate, mockEq, mockInsert };
-});
-
-vi.mock("@/lib/use-supabase-browser", () => ({
-  useSupabaseBrowser: () => ({ from: mockFrom }),
-}));
+// Las acciones van a la ruta del panel (/api/panel/appointments/[id]).
+const mockFetch = vi.fn();
+const ok = (json: unknown) => ({ ok: true, status: 200, json: async () => json });
+const fail = (error: string, status = 400) => ({ ok: false, status, json: async () => ({ error }) });
+const lastCall = () => {
+  const [url, init] = mockFetch.mock.calls[mockFetch.mock.calls.length - 1];
+  return { url, body: JSON.parse(init.body) };
+};
 
 import AppointmentsManager from "@/components/appointments/appointments-manager";
 
@@ -27,11 +23,14 @@ function makeAppointment(
     start_time: string;
     clientName: string;
     clientEmail: string;
+    phone: string | null;
     serviceName: string;
     price: number;
     currency: string;
     deposit_amount: number | null;
     deposit_status: "unpaid" | "paid" | "refunded" | null;
+    cancellation_reason: string | null;
+    payments: { amount: number; currency: string; status: string; is_deposit: boolean }[];
   }> = {}
 ) {
   const o = {
@@ -40,11 +39,14 @@ function makeAppointment(
     start_time: "09:00",
     clientName: `Cliente ${id}`,
     clientEmail: `${id}@example.com`,
+    phone: null,
     serviceName: "Corte",
     price: 500,
     currency: "DOP",
     deposit_amount: null,
     deposit_status: null,
+    cancellation_reason: null,
+    payments: [],
     ...overrides,
   };
   return {
@@ -58,9 +60,11 @@ function makeAppointment(
     status: o.status,
     notes: null,
     services: { id: "svc-1", name: o.serviceName, price: o.price, currency: o.currency },
-    users: { id: `client-${id}`, full_name: o.clientName, email: o.clientEmail },
+    users: { id: `client-${id}`, full_name: o.clientName, email: o.clientEmail, phone: o.phone },
     deposit_amount: o.deposit_amount,
     deposit_status: o.deposit_status,
+    cancellation_reason: o.cancellation_reason,
+    payments: o.payments,
   };
 }
 
@@ -75,15 +79,12 @@ vi.setConfig({ testTimeout: 20_000 });
 configure({ asyncUtilTimeout: 5000 });
 
 beforeEach(() => {
-  mockFrom.mockClear();
-  mockUpdate.mockClear();
-  mockEq.mockReset();
-  mockInsert.mockReset();
-  mockEq.mockResolvedValue({ error: null });
-  mockInsert.mockResolvedValue({ error: null });
+  mockFetch.mockReset();
+  vi.stubGlobal("fetch", mockFetch);
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -195,9 +196,17 @@ describe("AppointmentsManager - listado, filtros y búsqueda", () => {
   });
 });
 
+// Antes de las citas de prueba (2026-03-10 09:00) y después de ellas.
+const BEFORE = { date: "2026-03-01", time: "08:00" };
+const AFTER = { date: "2026-03-20", time: "12:00" };
+
+type Appt = ReturnType<typeof makeAppointment>;
+const renderAt = (now: { date: string; time: string }, list: Appt[]) =>
+  render(<AppointmentsManager initialAppointments={list} today={now.date} now={now} />);
+
 describe("AppointmentsManager - acciones disponibles por estado", () => {
   it("pendiente: Confirmar y Cancelar, sin Completar ni Registrar pago", () => {
-    render(<AppointmentsManager initialAppointments={[makeAppointment("a1", { status: "pending" })]} />);
+    renderAt(BEFORE, [makeAppointment("a1", { status: "pending" })]);
     expect(button(/^confirmar$/i)).toBeInTheDocument();
     expect(button(/^cancelar$/i)).toBeInTheDocument();
     expect(queryButton(/^completar$/i)).not.toBeInTheDocument();
@@ -205,102 +214,144 @@ describe("AppointmentsManager - acciones disponibles por estado", () => {
     expect(queryButton(/reactivar/i)).not.toBeInTheDocument();
   });
 
-  it("confirmada: Completar y Cancelar, sin Confirmar", () => {
-    render(<AppointmentsManager initialAppointments={[makeAppointment("a1", { status: "confirmed" })]} />);
-    expect(button(/^completar$/i)).toBeInTheDocument();
+  it("confirmada futura: Cancelar, pero todavía no Completar", () => {
+    renderAt(BEFORE, [makeAppointment("a1", { status: "confirmed" })]);
     expect(button(/^cancelar$/i)).toBeInTheDocument();
+    expect(queryButton(/^completar$/i)).not.toBeInTheDocument();
     expect(queryButton(/^confirmar$/i)).not.toBeInTheDocument();
+  });
+
+  it("confirmada cuya hora ya pasó: Completar", () => {
+    renderAt(AFTER, [makeAppointment("a1", { status: "confirmed" })]);
+    expect(button(/^completar$/i)).toBeInTheDocument();
     expect(queryButton(/reactivar/i)).not.toBeInTheDocument();
   });
 
-  it("completada: Registrar pago y Reactivar, sin Cancelar", () => {
-    render(<AppointmentsManager initialAppointments={[makeAppointment("a1", { status: "completed" })]} />);
+  it("completada: Registrar pago, sin Cancelar ni Reactivar (ya pasó)", () => {
+    renderAt(AFTER, [makeAppointment("a1", { status: "completed" })]);
     expect(button(/registrar pago/i)).toBeInTheDocument();
-    expect(button(/reactivar/i)).toBeInTheDocument();
+    expect(queryButton(/reactivar/i)).not.toBeInTheDocument();
     expect(queryButton(/^cancelar$/i)).not.toBeInTheDocument();
   });
 
-  it("cancelada: Reactivar; reembolso de depósito solo si estaba pagado", () => {
-    const { unmount } = render(
-      <AppointmentsManager
-        initialAppointments={[makeAppointment("a1", { status: "cancelled", deposit_amount: 200, deposit_status: "paid" })]}
-      />
-    );
+  it("completada y pagada por PayPal: badge Pagado y sin Registrar pago", () => {
+    renderAt(AFTER, [
+      makeAppointment("a1", {
+        status: "completed",
+        payments: [{ amount: 8.33, currency: "USD", status: "completed", is_deposit: false }],
+      }),
+    ]);
+    expect(screen.getByText("Pagado")).toBeInTheDocument();
+    expect(queryButton(/registrar pago/i)).not.toBeInTheDocument();
+  });
+
+  it("cancelada futura: Reactivar; reembolso de depósito solo si estaba pagado", () => {
+    const { unmount } = renderAt(BEFORE, [
+      makeAppointment("a1", { status: "cancelled", deposit_amount: 200, deposit_status: "paid" }),
+    ]);
     expect(button(/reactivar/i)).toBeInTheDocument();
     expect(button(/reembolsado/i)).toBeInTheDocument();
     expect(queryButton(/^cancelar$/i)).not.toBeInTheDocument();
     unmount();
 
-    render(
-      <AppointmentsManager
-        initialAppointments={[makeAppointment("a2", { status: "cancelled", deposit_amount: 200, deposit_status: "unpaid" })]}
-      />
-    );
+    renderAt(BEFORE, [
+      makeAppointment("a2", { status: "cancelled", deposit_amount: 200, deposit_status: "unpaid" }),
+    ]);
     expect(queryButton(/reembolsado/i)).not.toBeInTheDocument();
+  });
+
+  it("no ofrece Reactivar en citas pasadas ni con depósito reembolsado", () => {
+    const { unmount } = renderAt(AFTER, [makeAppointment("a1", { status: "cancelled" })]);
+    expect(queryButton(/reactivar/i)).not.toBeInTheDocument();
+    unmount();
+
+    renderAt(BEFORE, [
+      makeAppointment("a2", { status: "cancelled", deposit_amount: 200, deposit_status: "refunded" }),
+    ]);
+    expect(queryButton(/reactivar/i)).not.toBeInTheDocument();
+  });
+
+  it("muestra el teléfono del cliente y el motivo de cancelación", () => {
+    renderAt(BEFORE, [
+      makeAppointment("a1", { status: "cancelled", phone: "809-555-1234", cancellation_reason: "Lluvia" }),
+    ]);
+    expect(screen.getByRole("link", { name: "809-555-1234" })).toHaveAttribute("href", "tel:809-555-1234");
+    expect(screen.getByText("Lluvia")).toBeInTheDocument();
   });
 });
 
-describe("AppointmentsManager - cambios de estado en Supabase", () => {
-  it("Confirmar actualiza el estado a 'confirmed' y habilita Completar", async () => {
-    render(<AppointmentsManager initialAppointments={[makeAppointment("a1", { status: "pending" })]} />);
+describe("AppointmentsManager - cambios de estado en el servidor", () => {
+  it("Confirmar llama a la ruta del panel y habilita Cancelar sin Confirmar", async () => {
+    mockFetch.mockResolvedValue(ok({ ok: true, status: "confirmed", emailSent: true }));
+    renderAt(BEFORE, [makeAppointment("a1", { status: "pending" })]);
 
     fireEvent.click(button(/^confirmar$/i));
 
-    await waitFor(() => expect(toast.success).toHaveBeenCalled());
-    expect(mockFrom).toHaveBeenCalledWith("appointments");
-    expect(mockUpdate).toHaveBeenCalledWith({ status: "confirmed" });
-    expect(mockEq).toHaveBeenCalledWith("id", "a1");
-    expect(button(/^completar$/i)).toBeInTheDocument();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(expect.stringMatching(/correo/)));
+    expect(lastCall()).toEqual({ url: "/api/panel/appointments/a1", body: { action: "confirm" } });
     expect(queryButton(/^confirmar$/i)).not.toBeInTheDocument();
   });
 
-  it("Completar actualiza el estado a 'completed' y habilita Registrar pago", async () => {
-    render(<AppointmentsManager initialAppointments={[makeAppointment("a1", { status: "confirmed" })]} />);
+  it("Completar actualiza a 'completed' y habilita Registrar pago", async () => {
+    mockFetch.mockResolvedValue(ok({ ok: true }));
+    renderAt(AFTER, [makeAppointment("a1", { status: "confirmed" })]);
 
     fireEvent.click(button(/^completar$/i));
 
     await waitFor(() => expect(button(/registrar pago/i)).toBeInTheDocument());
-    expect(mockUpdate).toHaveBeenCalledWith({ status: "completed" });
-    expect(mockEq).toHaveBeenCalledWith("id", "a1");
+    expect(lastCall().body).toEqual({ action: "complete" });
   });
 
-  it("Cancelar actualiza el estado a 'cancelled' y permite reactivar", async () => {
-    render(<AppointmentsManager initialAppointments={[makeAppointment("a1", { status: "pending" })]} />);
+  it("Cancelar pide confirmación en un diálogo y envía el motivo", async () => {
+    mockFetch.mockResolvedValue(ok({ ok: true, emailSent: true }));
+    renderAt(BEFORE, [makeAppointment("a1", { status: "pending" })]);
 
     fireEvent.click(button(/^cancelar$/i));
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText(/motivo/i), { target: { value: "Emergencia" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: /^cancelar cita$/i }));
 
     await waitFor(() => expect(button(/reactivar/i)).toBeInTheDocument());
-    expect(mockUpdate).toHaveBeenCalledWith({ status: "cancelled" });
-    expect(queryButton(/^confirmar$/i)).not.toBeInTheDocument();
+    expect(lastCall().body).toEqual({ action: "cancel", reason: "Emergencia" });
+    expect(screen.getByText("Emergencia")).toBeInTheDocument();
+  });
+
+  it("Volver en el diálogo no cancela nada", async () => {
+    renderAt(BEFORE, [makeAppointment("a1", { status: "pending" })]);
+    fireEvent.click(button(/^cancelar$/i));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /^volver$/i }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(button(/^confirmar$/i)).toBeInTheDocument();
   });
 
   it("Reactivar vuelve la cita a 'pending'", async () => {
-    render(<AppointmentsManager initialAppointments={[makeAppointment("a1", { status: "cancelled" })]} />);
+    mockFetch.mockResolvedValue(ok({ ok: true }));
+    renderAt(BEFORE, [makeAppointment("a1", { status: "cancelled" })]);
 
     fireEvent.click(button(/reactivar/i));
 
     await waitFor(() => expect(button(/^confirmar$/i)).toBeInTheDocument());
-    expect(mockUpdate).toHaveBeenCalledWith({ status: "pending" });
+    expect(lastCall().body).toEqual({ action: "reactivate" });
   });
 
-  it("si Supabase falla muestra el error y no cambia el estado", async () => {
-    mockEq.mockResolvedValue({ error: new Error("RLS bloqueado") });
-    render(<AppointmentsManager initialAppointments={[makeAppointment("a1", { status: "pending" })]} />);
+  it("si el servidor falla muestra el error y no cambia el estado", async () => {
+    mockFetch.mockResolvedValue(fail("Sin permiso", 403));
+    renderAt(BEFORE, [makeAppointment("a1", { status: "pending" })]);
 
     fireEvent.click(button(/^confirmar$/i));
 
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("RLS bloqueado"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Sin permiso"));
     expect(toast.success).not.toHaveBeenCalled();
     expect(button(/^confirmar$/i)).toBeInTheDocument();
-    expect(queryButton(/^completar$/i)).not.toBeInTheDocument();
   });
 
   it("la cita cambiada sigue respetando el filtro activo", async () => {
-    render(
-      <AppointmentsManager
-        initialAppointments={[makeAppointment("a1", { status: "pending", clientName: "Ana Pérez" })]}
-      />
-    );
+    mockFetch.mockResolvedValue(ok({ ok: true }));
+    renderAt(BEFORE, [makeAppointment("a1", { status: "pending", clientName: "Ana Pérez" })]);
     fireEvent.click(button(/^pendiente$/i));
     fireEvent.click(button(/^confirmar$/i));
 
@@ -309,60 +360,73 @@ describe("AppointmentsManager - cambios de estado en Supabase", () => {
 });
 
 describe("AppointmentsManager - registrar pago", () => {
-  it("inserta el pago con el monto indicado en el prompt", async () => {
-    const promptSpy = vi.spyOn(window, "prompt").mockReturnValue("750.5");
-    render(
-      <AppointmentsManager
-        initialAppointments={[makeAppointment("a1", { status: "completed", price: 800, currency: "USD" })]}
-      />
+  const completed = (overrides: Parameters<typeof makeAppointment>[1] = {}) =>
+    makeAppointment("a1", { status: "completed", price: 800, ...overrides });
+
+  async function openDialog() {
+    fireEvent.click(button(/registrar pago/i));
+    return screen.findByRole("dialog");
+  }
+
+  it("prellena el saldo pendiente y registra en efectivo", async () => {
+    mockFetch.mockResolvedValue(
+      ok({ ok: true, payment: { amount: 500, currency: "DOP", status: "completed", is_deposit: false, method: "cash" } })
     );
+    renderAt(AFTER, [
+      completed({ payments: [{ amount: 300, currency: "DOP", status: "completed", is_deposit: false }] }),
+    ]);
 
-    fireEvent.click(button(/registrar pago/i));
+    const dialog = await openDialog();
+    const amount = within(dialog).getByLabelText(/monto/i);
+    expect(amount).toHaveValue(500);
 
-    await waitFor(() => expect(mockInsert).toHaveBeenCalledTimes(1));
-    // El prompt propone el precio del servicio como valor por defecto
-    expect(promptSpy.mock.calls[0][1]).toBe("800");
-    expect(mockFrom).toHaveBeenCalledWith("payments");
-    expect(mockInsert).toHaveBeenCalledWith({
-      business_id: "biz-1",
-      appointment_id: "a1",
-      amount: 750.5,
-      currency: "USD",
-      method: "transfer",
-      status: "completed",
-    });
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Efectivo" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /^registrar pago$/i }));
+
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(lastCall().body).toEqual({ action: "register-payment", amount: 500, method: "cash" });
+    // Queda pagada: badge y sin botón para repetir el cobro
+    await waitFor(() => expect(screen.getByText("Pagado")).toBeInTheDocument());
+    expect(queryButton(/registrar pago/i)).not.toBeInTheDocument();
   });
 
-  it("no inserta nada si se cancela el prompt", () => {
-    vi.spyOn(window, "prompt").mockReturnValue(null);
-    render(<AppointmentsManager initialAppointments={[makeAppointment("a1", { status: "completed" })]} />);
-
-    fireEvent.click(button(/registrar pago/i));
-
-    expect(mockInsert).not.toHaveBeenCalled();
-    expect(toast.error).not.toHaveBeenCalled();
+  it("un depósito de PayPal pagado se descuenta del saldo", async () => {
+    renderAt(AFTER, [
+      completed({
+        deposit_amount: 200,
+        deposit_status: "paid",
+        payments: [{ amount: 3.33, currency: "USD", status: "completed", is_deposit: true }],
+      }),
+    ]);
+    const dialog = await openDialog();
+    expect(within(dialog).getByLabelText(/monto/i)).toHaveValue(600);
   });
 
-  it.each(["abc", "-10"])("rechaza un monto inválido (%s)", (value) => {
-    vi.spyOn(window, "prompt").mockReturnValue(value);
-    render(<AppointmentsManager initialAppointments={[makeAppointment("a1", { status: "completed" })]} />);
-
-    fireEvent.click(button(/registrar pago/i));
-
-    expect(mockInsert).not.toHaveBeenCalled();
-    expect(toast.error).toHaveBeenCalled();
+  it("no deja registrar más que el saldo", async () => {
+    renderAt(AFTER, [completed()]);
+    const dialog = await openDialog();
+    fireEvent.change(within(dialog).getByLabelText(/monto/i), { target: { value: "900" } });
+    expect(within(dialog).getByText(/no puede superar el saldo/i)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /^registrar pago$/i })).toBeDisabled();
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it("muestra error si la inserción falla", async () => {
-    vi.spyOn(window, "prompt").mockReturnValue("500");
-    mockInsert.mockResolvedValue({ error: new Error("insert falló") });
-    render(<AppointmentsManager initialAppointments={[makeAppointment("a1", { status: "completed" })]} />);
+  it.each(["", "0", "-10"])("rechaza un monto inválido (%s)", async (value) => {
+    renderAt(AFTER, [completed()]);
+    const dialog = await openDialog();
+    fireEvent.change(within(dialog).getByLabelText(/monto/i), { target: { value } });
+    expect(within(dialog).getByRole("button", { name: /^registrar pago$/i })).toBeDisabled();
+  });
 
-    fireEvent.click(button(/registrar pago/i));
+  it("muestra error si el servidor lo rechaza y mantiene el diálogo", async () => {
+    mockFetch.mockResolvedValue(fail("El monto supera el saldo pendiente", 400));
+    renderAt(AFTER, [completed()]);
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^registrar pago$/i }));
 
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("insert falló"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("El monto supera el saldo pendiente"));
     expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 });
 
@@ -370,37 +434,40 @@ describe("AppointmentsManager - reembolso de depósito", () => {
   const cancelledWithDeposit = () =>
     makeAppointment("a1", { status: "cancelled", deposit_amount: 200, deposit_status: "paid" });
 
-  it("marca el depósito como reembolsado tras confirmar", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    render(<AppointmentsManager initialAppointments={[cancelledWithDeposit()]} />);
+  it("marca el depósito como reembolsado tras confirmar en el diálogo", async () => {
+    mockFetch.mockResolvedValue(ok({ ok: true }));
+    renderAt(BEFORE, [cancelledWithDeposit()]);
 
     fireEvent.click(button(/reembolsado/i));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /ya lo reembolsé/i }));
 
-    await waitFor(() => expect(queryButton(/reembolsado/i)).not.toBeInTheDocument());
-    expect(mockFrom).toHaveBeenCalledWith("appointments");
-    expect(mockUpdate).toHaveBeenCalledWith({ deposit_status: "refunded" });
-    expect(mockEq).toHaveBeenCalledWith("id", "a1");
+    await waitFor(() => expect(queryButton(/marcar depósito/i)).not.toBeInTheDocument());
+    expect(lastCall().body).toEqual({ action: "refund-deposit" });
     expect(toast.success).toHaveBeenCalled();
+    // Con el depósito reembolsado ya no se puede reactivar
+    expect(queryButton(/reactivar/i)).not.toBeInTheDocument();
   });
 
-  it("no hace nada si el usuario no confirma", () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
-    render(<AppointmentsManager initialAppointments={[cancelledWithDeposit()]} />);
-
+  it("no hace nada si el usuario vuelve atrás", async () => {
+    renderAt(BEFORE, [cancelledWithDeposit()]);
     fireEvent.click(button(/reembolsado/i));
-
-    expect(mockUpdate).not.toHaveBeenCalled();
-    expect(button(/reembolsado/i)).toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /^volver$/i }));
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it("mantiene la acción disponible si Supabase falla", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    mockEq.mockResolvedValue({ error: new Error("sin permiso") });
-    render(<AppointmentsManager initialAppointments={[cancelledWithDeposit()]} />);
+  it("mantiene la acción disponible si el servidor falla", async () => {
+    mockFetch.mockResolvedValue(fail("sin permiso", 403));
+    renderAt(BEFORE, [cancelledWithDeposit()]);
 
     fireEvent.click(button(/reembolsado/i));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /ya lo reembolsé/i }));
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("sin permiso"));
-    expect(button(/reembolsado/i)).toBeInTheDocument();
+    // El diálogo sigue abierto y la acción sigue en la lista
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /marcar depósito/i, hidden: true })).toBeInTheDocument();
   });
 });

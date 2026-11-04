@@ -4,11 +4,11 @@ import { appointmentCancelledEmail } from "@/lib/resend/email-templates";
 
 export const dynamic = "force-dynamic";
 
-// C-4: this route has no legitimate public/anonymous caller today (unlike
-// appointment-confirmation, which the booking page calls directly from the
-// browser for the no-payment flow). It is only meant for internal/future
-// server-to-server use, so it's locked down with a shared secret instead of
-// being left open — closes the open-relay + arbitrary-HTML risk entirely.
+// C-4: this route has no legitimate public/anonymous caller (la cancelación
+// del cliente envía su correo desde POST /api/appointments/cancel, y la ruta
+// abierta appointment-confirmation se eliminó). It is only meant for
+// internal/future server-to-server use, so it's locked down with a shared
+// secret instead of being left open — closes the open-relay risk entirely.
 export async function POST(req: NextRequest) {
   try {
     const internalSecret = process.env.EMAIL_INTERNAL_SECRET;

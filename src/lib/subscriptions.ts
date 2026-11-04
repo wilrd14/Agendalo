@@ -4,9 +4,100 @@ import { cancelPaypalSubscription, getPaypalSubscription } from "@/lib/paypal";
 /** Estados en los que una suscripción puede seguir cobrando en PayPal. */
 export const BILLABLE_STATUSES = ["active", "past_due"] as const;
 
+/** Estados que cuentan como «el negocio ya tuvo un plan pagado». */
+export const PAID_HISTORY_STATUSES = ["active", "past_due", "cancelled"] as const;
+
+/** Un cambio de plan sin aprobar en PayPal caduca a las 24 h. */
+export const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
+
+export interface SubscriptionRecord {
+  id: string;
+  plan: "basic" | "pro" | null;
+  status: string | null;
+  paypal_subscription_id: string | null;
+  current_period_start?: string | null;
+  current_period_end: string | null;
+  created_at?: string | null;
+}
+
 interface SubscriptionRow {
   id: string;
   paypal_subscription_id: string | null;
+  current_period_end?: string | null;
+}
+
+function toTime(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const t = new Date(value).getTime();
+  return Number.isNaN(t) ? null : t;
+}
+
+/**
+ * Una suscripción da acceso al plan si está cobrando (active/past_due) o si
+ * se canceló pero el periodo ya pagado aún no termina.
+ */
+export function isSubscriptionInForce(
+  sub: Pick<SubscriptionRecord, "status" | "current_period_end">,
+  now: number = Date.now()
+): boolean {
+  if (sub.status === "active" || sub.status === "past_due") return true;
+  if (sub.status === "cancelled") {
+    const end = toTime(sub.current_period_end);
+    return end !== null && end > now;
+  }
+  return false;
+}
+
+function byNewest<T extends Pick<SubscriptionRecord, "created_at">>(a: T, b: T) {
+  return (toTime(b.created_at) ?? 0) - (toTime(a.created_at) ?? 0);
+}
+
+/**
+ * La suscripción vigente del negocio: primero la que cobra (la más reciente),
+ * si no, una cancelada con periodo aún pagado. Nunca una pendiente de
+ * aprobación: eso es un cambio de plan en curso, no el plan que se tiene.
+ */
+export function pickCurrentSubscription<T extends SubscriptionRecord>(
+  rows: T[],
+  now: number = Date.now()
+): T | null {
+  const billing = rows
+    .filter((r) => r.status === "active" || r.status === "past_due")
+    .sort(byNewest);
+  if (billing.length > 0) return billing[0];
+
+  const paidUp = rows.filter((r) => isSubscriptionInForce(r, now)).sort(byNewest);
+  return paidUp[0] ?? null;
+}
+
+export function isPendingStale(
+  sub: Pick<SubscriptionRecord, "created_at">,
+  now: number = Date.now()
+): boolean {
+  const created = toTime(sub.created_at);
+  return created === null || now - created > PENDING_TTL_MS;
+}
+
+/** El cambio de plan pendiente de aprobación más reciente que no caducó. */
+export function pickPendingSubscription<T extends SubscriptionRecord>(
+  rows: T[],
+  now: number = Date.now()
+): T | null {
+  const pending = rows
+    .filter((r) => r.status === "approval_pending" && !isPendingStale(r, now))
+    .sort(byNewest);
+  return pending[0] ?? null;
+}
+
+/** Fin del periodo pagado según PayPal (`next_billing_time`), si lo hay. */
+async function paypalPeriodEnd(paypalId: string): Promise<string | null> {
+  try {
+    const detail = await getPaypalSubscription(paypalId);
+    const next = detail.billing_info?.next_billing_time;
+    return next && toTime(next) !== null ? new Date(next).toISOString() : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -14,12 +105,31 @@ interface SubscriptionRow {
  * Si PayPal rechaza la cancelación porque ya no estaba vigente
  * (CANCELLED/EXPIRED), igual se marca. Devuelve false si sigue viva en PayPal.
  * `supabase` debe ser el cliente con service role (RLS no permite UPDATE).
+ *
+ * - `keepAccess: true` (la dueña cancela): se guarda como `current_period_end`
+ *   el próximo cobro que PayPal tenía programado, leído ANTES de cancelar
+ *   (después PayPal ya no lo informa), para que conserve el plan hasta ahí.
+ * - Sin `keepAccess` (la reemplaza otro plan): el acceso termina ahora.
  */
 export async function cancelSubscriptionRow(
   supabase: SupabaseClient,
   sub: SubscriptionRow,
-  reason: string
+  reason: string,
+  { keepAccess = false }: { keepAccess?: boolean } = {}
 ): Promise<boolean> {
+  const nowIso = new Date().toISOString();
+  let periodEnd: string = nowIso;
+
+  if (keepAccess) {
+    const fromPaypal = sub.paypal_subscription_id
+      ? await paypalPeriodEnd(sub.paypal_subscription_id)
+      : null;
+    const stored = toTime(sub.current_period_end);
+    periodEnd =
+      fromPaypal ??
+      (stored !== null && stored > Date.now() ? new Date(stored).toISOString() : nowIso);
+  }
+
   if (sub.paypal_subscription_id) {
     try {
       await cancelPaypalSubscription(sub.paypal_subscription_id, reason);
@@ -37,7 +147,10 @@ export async function cancelSubscriptionRow(
     }
   }
 
-  await supabase.from("subscriptions").update({ status: "cancelled" }).eq("id", sub.id);
+  await supabase
+    .from("subscriptions")
+    .update({ status: "cancelled", current_period_end: periodEnd })
+    .eq("id", sub.id);
   return true;
 }
 
@@ -62,4 +175,33 @@ export async function cancelSupersededSubscriptions(
   for (const sub of (data ?? []) as SubscriptionRow[]) {
     await cancelSubscriptionRow(supabase, sub, "Cambio de plan en Agendalo");
   }
+}
+
+/**
+ * Cuando un cambio de plan se activa, cualquier otro pendiente del negocio
+ * deja de tener sentido: se marca como caducado.
+ */
+export async function expireOtherPendingSubscriptions(
+  supabase: SupabaseClient,
+  businessId: string,
+  keepId: string
+): Promise<void> {
+  await supabase
+    .from("subscriptions")
+    .update({ status: "expired" })
+    .eq("business_id", businessId)
+    .eq("status", "approval_pending")
+    .neq("id", keepId);
+}
+
+/**
+ * Marca como caducada una suscripción pendiente de aprobación. En PayPal una
+ * suscripción en APPROVAL_PENDING no cobra y caduca sola, así que no se
+ * cancela allí.
+ */
+export async function expirePendingSubscription(
+  supabase: SupabaseClient,
+  id: string
+): Promise<void> {
+  await supabase.from("subscriptions").update({ status: "expired" }).eq("id", id);
 }

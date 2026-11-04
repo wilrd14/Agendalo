@@ -59,12 +59,18 @@ export default function PaymentMethodsManager({
   businessCurrency,
   initialMethods,
   plan,
+  paypalAllowed = plan === "pro",
   initialDeposit,
 }: {
   businessId: string;
   businessCurrency: string;
   initialMethods: PaymentMethod[];
   plan: BusinessPlan;
+  /**
+   * Si el negocio puede cobrar con PayPal (getPayPalEligibility): plan Pro
+   * vigente o prueba gratis. Si no, el interruptor aparece bloqueado.
+   */
+  paypalAllowed?: boolean;
   initialDeposit: DepositSettings;
 }) {
   const supabase = useSupabaseBrowser();
@@ -82,7 +88,9 @@ export default function PaymentMethodsManager({
           id: "",
           business_id: businessId,
           type,
-          is_enabled: true,
+          // Sin fila en la BD el método arranca desactivado: activarlo es
+          // una decisión explícita (antes PayPal se guardaba activo sin tasa).
+          is_enabled: false,
           bank_name: null,
           account_holder: null,
           account_number: null,
@@ -94,6 +102,7 @@ export default function PaymentMethodsManager({
   );
   const [deposit, setDeposit] = useState<DepositSettings>(initialDeposit);
   const [loading, setLoading] = useState(false);
+  const [rateError, setRateError] = useState(false);
 
   const getMethod = (type: "paypal" | "transfer") =>
     methods.find((m) => m.type === type);
@@ -105,6 +114,16 @@ export default function PaymentMethodsManager({
   };
 
   const save = async () => {
+    const paypalMethod = methods.find((m) => m.type === "paypal");
+    const paypalOn = paypalAllowed && Boolean(paypalMethod?.is_enabled);
+    if (paypalOn && !(Number(paypalMethod?.paypal_conversion_rate) > 0)) {
+      setRateError(true);
+      toast.error("Indica una tasa de conversión mayor que 0 para activar PayPal.");
+      document.getElementById("pm-rate")?.focus();
+      return;
+    }
+    setRateError(false);
+
     setLoading(true);
     try {
       for (const method of methods) {
@@ -112,7 +131,8 @@ export default function PaymentMethodsManager({
           {
             business_id: businessId,
             type: method.type,
-            is_enabled: method.is_enabled,
+            // PayPal solo queda activo si el plan lo permite.
+            is_enabled: method.type === "paypal" ? paypalOn : method.is_enabled,
             bank_name: method.bank_name || null,
             account_holder: method.account_holder || null,
             account_number: method.account_number || null,
@@ -166,7 +186,8 @@ export default function PaymentMethodsManager({
       <ul className="-my-1 divide-y divide-border">
         {types.map(({ type, title, description, icon }) => {
           const method = getMethod(type);
-          const enabled = method?.is_enabled ?? true;
+          const locked = type === "paypal" && !paypalAllowed;
+          const enabled = !locked && (method?.is_enabled ?? false);
           return (
             <li key={type} className="flex items-start justify-between gap-4 py-4 first:pt-1">
               <div className="flex min-w-0 items-start gap-3">
@@ -174,8 +195,19 @@ export default function PaymentMethodsManager({
                   {icon}
                 </span>
                 <div className="min-w-0">
-                  <p id={`pm-${type}-title`} className="font-semibold text-foreground">{title}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p id={`pm-${type}-title`} className="font-semibold text-foreground">{title}</p>
+                    {locked && <ProTag />}
+                  </div>
                   <p id={`pm-${type}-desc`} className="text-sm text-muted-foreground">{description}</p>
+                  {locked && (
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      El cobro online con PayPal es una función del plan Pro.{" "}
+                      <Link href="/billing" className="font-semibold text-foreground underline">
+                        Ver en Facturación
+                      </Link>
+                    </p>
+                  )}
                 </div>
               </div>
               <button
@@ -184,10 +216,11 @@ export default function PaymentMethodsManager({
                 aria-checked={enabled}
                 aria-labelledby={`pm-${type}-title`}
                 aria-describedby={`pm-${type}-desc`}
+                disabled={locked}
                 onClick={() =>
-                  updateMethod(type, { is_enabled: !(method?.is_enabled ?? true) })
+                  updateMethod(type, { is_enabled: !(method?.is_enabled ?? false) })
                 }
-                className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center border transition-colors ${
+                className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center border transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                   enabled ? "border-foreground bg-primary" : "border-input bg-tone-2"
                 }`}
               >
@@ -202,7 +235,7 @@ export default function PaymentMethodsManager({
         })}
       </ul>
 
-      {paypal?.is_enabled && (
+      {paypalAllowed && paypal?.is_enabled && (
         <div className="space-y-3 border-t border-border pt-5">
           <h3 className="font-semibold text-foreground">
             Conversión de moneda para PayPal
@@ -218,21 +251,29 @@ export default function PaymentMethodsManager({
               id="pm-rate"
               type="number"
               inputMode="decimal"
-              min={0}
+              min={0.01}
               step="0.01"
+              required
               className="tabular"
-              aria-describedby="pm-rate-hint"
+              aria-describedby={rateError ? "pm-rate-hint pm-rate-error" : "pm-rate-hint"}
+              aria-invalid={rateError || undefined}
               value={paypal.paypal_conversion_rate ?? ""}
               placeholder="Ej: 60"
-              onChange={(e) =>
+              onChange={(e) => {
+                setRateError(false);
                 updateMethod("paypal", {
                   paypal_conversion_rate:
                     e.target.value === ""
                       ? null
                       : Number(e.target.value),
-                })
-              }
+                });
+              }}
             />
+            {rateError && (
+              <p id="pm-rate-error" className="text-sm text-destructive">
+                PayPal necesita una tasa mayor que 0.
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -316,7 +357,7 @@ export default function PaymentMethodsManager({
               <p className="text-sm text-muted-foreground">
                 El depósito para garantizar citas es una función del plan Pro.{" "}
                 <Link href="/billing" className="font-semibold text-foreground underline">
-                  Ver plan Pro
+                  Ver en Facturación
                 </Link>
               </p>
             )}

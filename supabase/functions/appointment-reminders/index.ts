@@ -106,8 +106,10 @@ Deno.serve(async (req: Request) => {
       return errorResponse(`fetch: ${fetchError.message}`, corsHeaders);
     }
 
-    // Plan activo por negocio (para no enviar SMS/WhatsApp — funciones Pro —
-    // a negocios en plan Básico, aunque tuvieran el toggle activado).
+    // Plan vigente por negocio (para no enviar SMS/WhatsApp — funciones Pro —
+    // a negocios en plan Basic, aunque tuvieran el toggle activado). Una
+    // suscripción Pro cancelada sigue vigente hasta current_period_end
+    // (misma regla que getActiveBusinessPlan en src/lib/plans.ts).
     const businessIds = Array.from(
       new Set((appointments ?? []).map((a) => a.business_id as string))
     );
@@ -115,11 +117,19 @@ Deno.serve(async (req: Request) => {
     if (businessIds.length > 0) {
       const { data: subs } = await supabase
         .from("subscriptions")
-        .select("business_id, plan, status")
+        .select("business_id, plan, status, current_period_end")
         .in("business_id", businessIds)
-        .in("status", ["active", "past_due"])
+        .in("status", ["active", "past_due", "cancelled"])
         .eq("plan", "pro");
-      (subs ?? []).forEach((s) => proBusinessIds.add(s.business_id as string));
+      const nowMs = Date.now();
+      (subs ?? [])
+        .filter(
+          (s) =>
+            s.status !== "cancelled" ||
+            (s.current_period_end != null &&
+              new Date(s.current_period_end as string).getTime() > nowMs)
+        )
+        .forEach((s) => proBusinessIds.add(s.business_id as string));
     }
 
     let sentEmail = 0;

@@ -17,7 +17,7 @@ import {
 import { toast } from "sonner";
 import { Pencil, Trash2, Plus, Lock, UserCheck, UserX } from "lucide-react";
 import Link from "next/link";
-import type { BusinessPlan } from "@/lib/plans";
+import { EMPLOYEE_LIMITS, PLAN_NAMES, type BusinessPlan } from "@/lib/plans";
 
 interface Employee {
   id: string;
@@ -43,11 +43,14 @@ const initialForm: EmployeeForm = {
   specialty: "",
 };
 
-/** Límite de empleados por plan. Básico permite solo el dueño (1); Pro hasta 5. */
-export const EMPLOYEE_LIMITS: Record<"basic" | "pro", number> = {
-  basic: 1,
-  pro: 5,
-};
+/** Mensaje al intentar pasar del límite del plan. */
+export function employeeLimitMessage(plan: BusinessPlan, limit: number): string {
+  if (plan === "pro") return `Alcanzaste el límite de ${limit} empleados del plan Pro.`;
+  if (plan === "basic") {
+    return `El plan Basic permite ${limit} empleado. Cambia a Pro para tener hasta ${EMPLOYEE_LIMITS.pro}.`;
+  }
+  return `Sin plan activo puedes tener ${limit} empleado. Elige un plan en Facturación.`;
+}
 
 export default function EmployeesManager({
   businessId,
@@ -56,7 +59,7 @@ export default function EmployeesManager({
 }: {
   businessId: string;
   initialEmployees: Employee[];
-  /** Plan activo del negocio (null = sin suscripción activa / fuera de prueba). */
+  /** Plan vigente del negocio (null = sin plan vigente). */
   plan: BusinessPlan;
 }) {
   const supabase = useSupabaseBrowser();
@@ -66,16 +69,16 @@ export default function EmployeesManager({
   const [form, setForm] = useState<EmployeeForm>(initialForm);
   const [loading, setLoading] = useState(false);
 
+  // Sin plan vigente se aplica el límite de Basic para no bloquear al
+  // negocio que aún no elige plan.
   const limit = EMPLOYEE_LIMITS[plan === "pro" ? "pro" : "basic"];
   const atLimit = employees.length >= limit && !editing;
+  /** P. ej. bajó de Pro a Basic con más empleados de los que permite. */
+  const overLimit = employees.length > limit;
 
   const openCreate = () => {
     if (atLimit) {
-      toast.error(
-        plan === "pro"
-          ? `Alcanzaste el límite de ${limit} empleados del plan Pro.`
-          : `El plan Básico permite ${limit} empleado. Actualiza a Pro para gestionar hasta ${EMPLOYEE_LIMITS.pro}.`
-      );
+      toast.error(employeeLimitMessage(plan, limit));
       return;
     }
     setEditing(null);
@@ -125,11 +128,7 @@ export default function EmployeesManager({
         toast.success("Empleado actualizado");
       } else {
         if (employees.length >= limit) {
-          toast.error(
-            plan === "pro"
-              ? `Alcanzaste el límite de ${limit} empleados del plan Pro.`
-              : `El plan Básico permite ${limit} empleado. Actualiza a Pro para gestionar hasta ${EMPLOYEE_LIMITS.pro}.`
-          );
+          toast.error(employeeLimitMessage(plan, limit));
           setLoading(false);
           return;
         }
@@ -195,28 +194,53 @@ export default function EmployeesManager({
     }
   };
 
-  const planName = plan === "pro" ? "Pro" : plan === "basic" ? "Básico" : "de prueba";
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="flex items-baseline gap-2">
-            <span className="font-display text-5xl tabular">
-              {employees.length}
-              <span className="text-muted-foreground">/{limit}</span>
-            </span>
-            <span className="text-sm text-muted-foreground">
-              empleado{limit === 1 ? "" : "s"} en tu plan {planName}
-            </span>
-          </p>
-          {plan !== "pro" && employees.length >= limit && (
-            <p className="mt-2 text-sm text-muted-foreground">
-              Pro permite hasta {EMPLOYEE_LIMITS.pro}, con horarios propios por persona.{" "}
-              <Link href="/billing" className="font-semibold text-foreground underline">
-                Ver plan Pro
-              </Link>
+          {plan ? (
+            <p className="flex flex-wrap items-baseline gap-x-2">
+              <span className="font-display text-5xl tabular">
+                {employees.length}
+                <span className="text-muted-foreground"> de {limit}</span>
+              </span>{" "}
+              <span className="text-sm text-muted-foreground">
+                empleados · plan {PLAN_NAMES[plan]}
+              </span>
             </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              <span className="font-semibold text-foreground">Sin plan activo:</span>{" "}
+              elige uno en{" "}
+              <Link href="/billing" className="font-semibold text-foreground underline">
+                Facturación
+              </Link>
+              .
+            </p>
+          )}
+          {overLimit ? (
+            <p role="status" className="mt-2 max-w-[62ch] border-l-4 border-destructive pl-3 text-sm text-foreground">
+              Tienes {employees.length} empleados y{" "}
+              {plan ? `el plan ${PLAN_NAMES[plan]} permite` : "sin plan activo se permite"}{" "}
+              {limit}. No puedes añadir más: desactiva o elimina los que sobren{plan !== "pro" ? (
+                <>
+                  , o{" "}
+                  <Link href="/billing" className="font-semibold underline">
+                    cambia a Pro
+                  </Link>
+                </>
+              ) : null}
+              .
+            </p>
+          ) : (
+            plan !== "pro" && employees.length >= limit && (
+              <p className="mt-2 text-sm text-muted-foreground">
+                Pro permite hasta {EMPLOYEE_LIMITS.pro}, con horarios propios por persona.{" "}
+                <Link href="/billing" className="font-semibold text-foreground underline">
+                  Ver plan Pro
+                </Link>
+              </p>
+            )
           )}
         </div>
         <Button
@@ -231,7 +255,7 @@ export default function EmployeesManager({
       </div>
       {atLimit && (
         <p id="emp-limit-reason" className="sr-only">
-          Alcanzaste el límite de {limit} empleado{limit === 1 ? "" : "s"} de tu plan.
+          {employeeLimitMessage(plan, limit)}
         </p>
       )}
 

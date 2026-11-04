@@ -39,7 +39,7 @@ export default async function EmployeesPage() {
       <EmployeesManager
         businessId={business.id}
         initialEmployees={employees ?? []}
-        plan={plan ?? "basic"}
+        plan={plan}
       />
     </div>
   );

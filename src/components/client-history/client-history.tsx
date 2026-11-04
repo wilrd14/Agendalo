@@ -1,142 +1,195 @@
-"use client";
-
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import Link from "next/link";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
-import { CalendarDays } from "lucide-react";
+import { StatusTag } from "@/components/appointments/status-tag";
+import { formatTime, minutesUntil, nowInTimezone } from "@/lib/business-time";
+import { cancellationState, type CancellationState } from "@/lib/cancellation";
 
-interface Appointment {
+type One<T> = T | T[] | null;
+const one = <T,>(v: One<T>): T | null => (Array.isArray(v) ? (v[0] ?? null) : v);
+
+export interface HistoryAppointment {
   id: string;
   date: string;
   start_time: string;
   end_time: string;
   status: string;
-  notes: string | null;
-  services: { name: string } | null;
-  businesses: { name: string } | null;
+  cancel_token: string | null;
+  services: One<{ name: string }>;
+  businesses: One<{
+    name: string;
+    slug?: string | null;
+    phone?: string | null;
+    timezone?: string | null;
+  }>;
 }
 
-const statusConfig: Record<string, { label: string; color: string; bg: string }> = {
-  pending: { label: "Pendiente", color: "text-amber-700", bg: "bg-amber-100" },
-  confirmed: { label: "Confirmada", color: "text-emerald-700", bg: "bg-emerald-100" },
-  cancelled: { label: "Cancelada", color: "text-red-700", bg: "bg-red-100" },
-  completed: { label: "Completada", color: "text-blue-700", bg: "bg-blue-100" },
-};
+interface Row {
+  id: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  status: string;
+  serviceName: string;
+  businessName: string;
+  businessPhone: string | null;
+  cancelHref: string | null;
+  cancel: CancellationState;
+}
+
+/**
+ * Separa en próximas (pendiente/confirmada y aún no empieza, en la zona del
+ * negocio) y pasadas (el resto). Próximas de la más cercana a la más lejana;
+ * pasadas de la más reciente a la más antigua.
+ */
+export function splitAppointments(
+  appointments: HistoryAppointment[],
+  now: Date = new Date()
+): { upcoming: Row[]; past: Row[] } {
+  const upcoming: Row[] = [];
+  const past: Row[] = [];
+  for (const a of appointments) {
+    const business = one(a.businesses);
+    const nowThere = nowInTimezone(business?.timezone, now);
+    const row: Row = {
+      id: a.id,
+      date: a.date,
+      startTime: formatTime(a.start_time),
+      endTime: formatTime(a.end_time),
+      status: a.status,
+      serviceName: one(a.services)?.name ?? "Servicio",
+      businessName: business?.name ?? "Negocio",
+      businessPhone: business?.phone ?? null,
+      cancelHref: a.cancel_token ? `/cancelar/${a.cancel_token}` : null,
+      cancel: cancellationState(a, nowThere),
+    };
+    const isUpcoming =
+      (a.status === "pending" || a.status === "confirmed") &&
+      minutesUntil(a.date, a.start_time, nowThere) > 0;
+    (isUpcoming ? upcoming : past).push(row);
+  }
+  const key = (r: Row) => `${r.date} ${r.startTime}`;
+  upcoming.sort((x, y) => key(x).localeCompare(key(y)));
+  past.sort((x, y) => key(y).localeCompare(key(x)));
+  return { upcoming, past };
+}
+
+function shortDate(date: string) {
+  const d = new Date(`${date}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return { day: "", num: date, month: "" };
+  return {
+    day: format(d, "EEE", { locale: es }).replace(".", ""),
+    num: format(d, "d"),
+    month: format(d, "MMM", { locale: es }).replace(".", ""),
+  };
+}
+
+function AppointmentRow({ row, highlight, muted }: { row: Row; highlight?: boolean; muted?: boolean }) {
+  const d = shortDate(row.date);
+  return (
+    <li
+      className={`grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-4 gap-y-2 px-4 py-4 sm:grid-cols-[5.5rem_minmax(0,1fr)_auto] sm:items-center sm:px-5 ${
+        muted ? "bg-tone-1 text-muted-foreground" : "bg-card"
+      }`}
+    >
+      <div className="row-span-2 flex flex-col items-start sm:row-span-1" aria-hidden>
+        <span className="text-xs font-semibold uppercase">{d.day}</span>
+        <span className="font-display tabular text-4xl sm:text-5xl">{d.num}</span>
+        <span className="text-xs font-semibold uppercase">{d.month}</span>
+      </div>
+      <div className="min-w-0">
+        <p className="sr-only">
+          {format(new Date(`${row.date}T00:00:00`), "EEEE d 'de' MMMM", { locale: es })}
+        </p>
+        <p className="flex flex-wrap items-baseline gap-x-3">
+          <span className={`font-display tabular text-3xl sm:text-4xl ${highlight ? "marker" : ""}`}>
+            {row.startTime}
+          </span>
+          {row.endTime && <span className="text-sm font-semibold tabular">hasta las {row.endTime}</span>}
+        </p>
+        <p className="mt-1 break-words text-lg font-bold leading-snug">{row.serviceName}</p>
+        <p className="break-words text-sm">{row.businessName}</p>
+      </div>
+      <div className="col-start-2 flex flex-wrap items-center gap-x-4 gap-y-2 sm:col-start-3 sm:flex-col sm:items-end">
+        <StatusTag status={row.status} />
+        {!muted && row.cancel === "allowed" && row.cancelHref && (
+          <Link
+            href={row.cancelHref}
+            className="inline-flex min-h-11 items-center text-sm font-semibold underline underline-offset-4"
+          >
+            Cancelar cita
+          </Link>
+        )}
+        {!muted && row.cancel === "too_late" && (
+          <p className="max-w-[28ch] text-sm sm:text-right">
+            Menos de 24 h: para cancelar escribe al negocio
+            {row.businessPhone ? (
+              <>
+                {" "}al{" "}
+                <a
+                  href={`tel:${row.businessPhone.replace(/[^\d+]/g, "")}`}
+                  className="font-semibold underline underline-offset-4 tabular"
+                >
+                  {row.businessPhone}
+                </a>
+              </>
+            ) : null}
+            .
+          </p>
+        )}
+      </div>
+    </li>
+  );
+}
 
 export default function ClientHistory({
   appointments,
+  now,
 }: {
-  appointments: Appointment[];
+  appointments: HistoryAppointment[];
+  /** Para pruebas; por defecto, ahora. */
+  now?: Date;
 }) {
-  const today = new Date().toISOString().split("T")[0];
-
-  const upcoming = appointments.filter(
-    (a) => a.date >= today && a.status !== "cancelled"
-  );
-  const past = appointments.filter(
-    (a) => a.date < today || a.status === "cancelled" || a.status === "completed"
-  );
+  const { upcoming, past } = splitAppointments(appointments, now);
 
   return (
-    <div>
-      <h1 className="text-2xl font-bold text-foreground mb-6">Mis citas</h1>
-      <Tabs defaultValue="upcoming">
-        <TabsList>
-          <TabsTrigger value="upcoming">
-            Próximas ({upcoming.length})
-          </TabsTrigger>
-          <TabsTrigger value="past">
-            Historial ({past.length})
-          </TabsTrigger>
-        </TabsList>
+    <main className="mx-auto max-w-4xl px-4 pt-10 sm:px-8 sm:pt-16">
+      <h1 className="font-display text-5xl sm:text-7xl">Mis citas</h1>
 
-        <TabsContent value="upcoming" className="mt-6">
-          {upcoming.length === 0 ? (
-            <Card>
-              <CardContent className="py-12 text-center">
-                <CalendarDays className="mx-auto h-12 w-12 text-muted-foreground/50 mb-3" />
-                <p className="text-muted-foreground">
-                  No tienes citas próximas. ¿Quieres agendar una?
-                </p>
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="space-y-4">
-              {upcoming.map((appt) => {
-                const status = statusConfig[appt.status] ?? statusConfig.pending;
-                return (
-                  <Card key={appt.id}>
-                    <CardContent className="p-4 flex items-center justify-between">
-                      <div>
-                        <p className="font-semibold text-foreground">
-                          {appt.services?.name ?? "Servicio"}
-                        </p>
-                        <p className="text-sm text-muted-foreground">
-                          {appt.businesses?.name ?? "Negocio"}
-                        </p>
-                        <p className="text-sm text-muted-foreground mt-1">
-                          {format(
-                            new Date(appt.date + "T00:00:00"),
-                            "EEEE, d 'de' MMMM",
-                            { locale: es }
-                          )}{" "}
-                          · {appt.start_time} - {appt.end_time}
-                        </p>
-                      </div>
-                      <Badge className={`${status.bg} ${status.color}`}>
-                        {status.label}
-                      </Badge>
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
-        </TabsContent>
+      <section aria-labelledby="proximas" className="mt-10">
+        <h2 id="proximas" className="text-lg font-bold">
+          Próximas <span className="tabular font-semibold text-muted-foreground">({upcoming.length})</span>
+        </h2>
+        {upcoming.length === 0 ? (
+          <p className="mt-3 bg-tone-1 px-5 py-6 text-base">
+            No tienes citas próximas. Cuando reserves, aparecerán aquí.
+          </p>
+        ) : (
+          <ul className="mt-3 flex flex-col gap-1">
+            {upcoming.map((row, i) => (
+              <AppointmentRow key={row.id} row={row} highlight={i === 0} />
+            ))}
+          </ul>
+        )}
+      </section>
 
-        <TabsContent value="past" className="mt-6">
-          {past.length === 0 ? (
-            <Card>
-              <CardContent className="py-12 text-center">
-                <p className="text-muted-foreground">Aún no tienes citas anteriores.</p>
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="space-y-4">
-              {past.map((appt) => {
-                const status = statusConfig[appt.status] ?? statusConfig.pending;
-                return (
-                  <Card key={appt.id}>
-                    <CardContent className="p-4 flex items-center justify-between">
-                      <div>
-                        <p className="font-semibold text-foreground">
-                          {appt.services?.name ?? "Servicio"}
-                        </p>
-                        <p className="text-sm text-muted-foreground">
-                          {appt.businesses?.name ?? "Negocio"}
-                        </p>
-                        <p className="text-sm text-muted-foreground mt-1">
-                          {format(
-                            new Date(appt.date + "T00:00:00"),
-                            "EEEE, d 'de' MMMM",
-                            { locale: es }
-                          )}{" "}
-                          · {appt.start_time} - {appt.end_time}
-                        </p>
-                      </div>
-                      <Badge className={`${status.bg} ${status.color}`}>
-                        {status.label}
-                      </Badge>
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
-        </TabsContent>
-      </Tabs>
-    </div>
+      <section aria-labelledby="pasadas" className="mt-10">
+        <h2 id="pasadas" className="text-lg font-bold">
+          Pasadas y canceladas{" "}
+          <span className="tabular font-semibold text-muted-foreground">({past.length})</span>
+        </h2>
+        {past.length === 0 ? (
+          <p className="mt-3 bg-tone-1 px-5 py-6 text-base text-muted-foreground">
+            Aún no tienes citas anteriores.
+          </p>
+        ) : (
+          <ul className="mt-3 flex flex-col gap-1">
+            {past.map((row) => (
+              <AppointmentRow key={row.id} row={row} muted />
+            ))}
+          </ul>
+        )}
+      </section>
+    </main>
   );
 }

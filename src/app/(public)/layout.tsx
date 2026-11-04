@@ -8,8 +8,8 @@ export default function PublicLayout({
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
       <div className="flex-1">{children}</div>
-      <footer className="px-4 pb-8 pt-16 sm:px-8">
-        <p className="mx-auto max-w-6xl text-sm text-muted-foreground">
+      <footer className="pb-8 pt-16">
+        <p className="mx-auto max-w-6xl px-4 text-sm text-muted-foreground sm:px-8">
           Reservas en línea con{" "}
           <Link
             href="/"

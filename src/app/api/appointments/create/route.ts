@@ -7,13 +7,16 @@ import { nowInTimezone } from "@/lib/business-time";
 import {
   applicableWindows,
   dayOfWeekFromDateString,
+  effectiveAvailability,
   isPastSlot,
   isWithinWindows,
   minutesToTime,
   toMinutes,
 } from "@/lib/availability";
+import { getActiveBusinessPlan, isProPlan } from "@/lib/plans";
 import {
-  hasOverlappingAppointment,
+  getBookableEmployees,
+  resolveSlotEmployee,
   resolveClientIdByEmail,
   saveClientPhoneIfEmpty,
 } from "@/lib/booking";
@@ -25,7 +28,9 @@ export const dynamic = "force-dynamic";
  * Reserva pública sin pago online (transferencia o pago en el negocio).
  * Antes el navegador insertaba la cita directamente, sin validar nada; ahora
  * todo se valida aquí con service role: servicio, empleado, hora pasada,
- * horario y solape. La duración y la hora de fin se calculan en el servidor.
+ * horario y solape (por empleado). Con «Quien esté disponible» en un negocio
+ * con empleados, el servidor asigna uno libre. La duración y la hora de fin
+ * se calculan en el servidor.
  */
 
 const RATE_LIMIT = { limit: 10, windowMinutes: 10 };
@@ -116,18 +121,13 @@ export async function POST(req: NextRequest) {
       return jsonError("Ese servicio no está disponible.", 400);
     }
 
-    const employeeId = body.employeeId ?? null;
-    if (employeeId) {
-      const { data: employee } = await supabase
-        .from("employees")
-        .select("id")
-        .eq("id", employeeId)
-        .eq("business_id", body.businessId)
-        .eq("is_active", true)
-        .maybeSingle();
-      if (!employee) {
-        return jsonError("Esa persona no está disponible para reservar.", 400);
-      }
+    // Empleados reservables: activos y dentro del límite del plan.
+    const plan = await getActiveBusinessPlan(supabase, body.businessId);
+    const employees = await getBookableEmployees(supabase, body.businessId, plan);
+
+    const requestedEmployeeId = body.employeeId ?? null;
+    if (requestedEmployeeId && !employees.some((e) => e.id === requestedEmployeeId)) {
+      return jsonError("Esa persona no está disponible para reservar.", 400);
     }
 
     const startMinutes = toMinutes(body.startTime);
@@ -141,28 +141,44 @@ export async function POST(req: NextRequest) {
 
     const endTime = minutesToTime(startMinutes + duration);
 
-    const dayOfWeek = dayOfWeekFromDateString(body.date);
-    const { data: availability } = await supabase
-      .from("availability")
-      .select("day_of_week, start_time, end_time, employee_id")
-      .eq("business_id", body.businessId)
-      .eq("day_of_week", dayOfWeek)
-      .eq("is_active", true);
-    const windows = applicableWindows(availability ?? [], dayOfWeek, employeeId);
-    if (!isWithinWindows(windows, body.startTime, endTime)) {
-      return jsonError("Esa hora está fuera del horario del negocio, elige otra.", 400);
+    // «Quien esté disponible» con equipo: el horario se valida por empleado
+    // al asignar. Con empleado elegido o sin equipo, aquí.
+    const autoAssign = !requestedEmployeeId && employees.length > 0;
+    if (!autoAssign) {
+      const dayOfWeek = dayOfWeekFromDateString(body.date);
+      const { data: availability } = await supabase
+        .from("availability")
+        .select("day_of_week, start_time, end_time, employee_id")
+        .eq("business_id", body.businessId)
+        .eq("day_of_week", dayOfWeek)
+        .eq("is_active", true);
+      const windows = applicableWindows(
+        effectiveAvailability(availability ?? [], isProPlan(plan)),
+        dayOfWeek,
+        requestedEmployeeId
+      );
+      if (!isWithinWindows(windows, body.startTime, endTime)) {
+        return jsonError("Esa hora está fuera del horario del negocio, elige otra.", 400);
+      }
     }
 
-    const overlapping = await hasOverlappingAppointment(supabase, {
+    // Solape por empleado; con «Quien esté disponible» se asigna uno libre
+    // (menos citas ese día y, en empate, el más antiguo).
+    const slot = await resolveSlotEmployee(supabase, {
       businessId: body.businessId,
-      employeeId,
+      employeeId: requestedEmployeeId,
       date: body.date,
       startTime: body.startTime,
       endTime,
+      plan,
+      employees,
     });
-    if (overlapping) {
-      return jsonError(SLOT_TAKEN, 409);
+    if (!slot.ok) {
+      return slot.reason === "employee"
+        ? jsonError("Esa persona no está disponible para reservar.", 400)
+        : jsonError(SLOT_TAKEN, 409);
     }
+    const employeeId = slot.employeeId;
 
     // Cliente: el de la sesión; si no hay, el usuario con ese email (cliente
     // recurrente sin sesión); si no existe, se crea.
@@ -191,8 +207,8 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (insertError || !appointment) {
-      // 23P01: el exclusion constraint de la migración 0021 (dos reservas a
-      // la vez que pasaron el chequeo de solape).
+      // 23P01: el exclusion constraint por empleado (migración 0024): dos
+      // reservas a la vez que pasaron el chequeo de solape.
       if (insertError?.code === "23P01") {
         return jsonError(SLOT_TAKEN, 409);
       }

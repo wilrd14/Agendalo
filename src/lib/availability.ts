@@ -17,6 +17,23 @@ export interface AvailabilityWindow {
 export interface BusyInterval {
   start: string;
   end: string;
+  /** Empleado de la cita (null/ausente = cita sin empleado). */
+  employee_id?: string | null;
+}
+
+/**
+ * Citas que ocupan a quien se reserva:
+ * - Con empleado: solo las de ese empleado. Las citas sin empleado (antiguas
+ *   o de antes de tener equipo) no bloquean a ningún empleado, igual que el
+ *   constraint de la migración 0024.
+ * - Sin empleado (negocio sin empleados): todas las del negocio.
+ */
+export function busyForEmployee(
+  busy: BusyInterval[],
+  employeeId?: string | null
+): BusyInterval[] {
+  if (!employeeId) return busy;
+  return busy.filter((b) => b.employee_id === employeeId);
 }
 
 /** "HH:MM" o "HH:MM:SS" → minutos desde la medianoche. NaN si es inválida. */
@@ -176,9 +193,107 @@ export function getAvailableSlots(params: {
     dayOfWeekFromDateString(date),
     employeeId
   );
+  const blocking = busyForEmployee(busy, employeeId);
   return generateSlots(windows, durationMinutes).filter(
     (slot) =>
-      !overlapsBusy(slot, durationMinutes, busy) &&
+      !overlapsBusy(slot, durationMinutes, blocking) &&
       !(now && isPastSlot(date, slot, now))
   );
+}
+
+/**
+ * Horas libres con «Quien esté disponible»: las horas en que AL MENOS UN
+ * empleado trabaja (su horario o el del negocio) y está libre. Sin empleados,
+ * es el horario del negocio con todas sus citas.
+ */
+export function getAvailableSlotsAnyEmployee(params: {
+  availability: AvailabilityWindow[];
+  date: string;
+  employeeIds: string[];
+  durationMinutes: number;
+  busy?: BusyInterval[];
+  now?: { date: string; time: string } | null;
+}): string[] {
+  const { employeeIds, ...rest } = params;
+  if (employeeIds.length === 0) return getAvailableSlots(rest);
+  const slots = new Set<string>();
+  for (const employeeId of employeeIds) {
+    for (const slot of getAvailableSlots({ ...rest, employeeId })) slots.add(slot);
+  }
+  return [...slots].sort((a, b) => toMinutes(a) - toMinutes(b));
+}
+
+/** True si algún empleado (o, sin empleados, el negocio) trabaja ese día. */
+export function hasAvailabilityOnDayAnyEmployee(
+  availability: AvailabilityWindow[],
+  dayOfWeek: number,
+  employeeIds: string[]
+): boolean {
+  if (employeeIds.length === 0) return hasAvailabilityOnDay(availability, dayOfWeek, null);
+  return employeeIds.some((id) => hasAvailabilityOnDay(availability, dayOfWeek, id));
+}
+
+/** Empleado candidato para la asignación automática. */
+export interface AssignableEmployee {
+  id: string;
+  created_at?: string | null;
+}
+
+/**
+ * Elige un empleado libre para [start, end) el día `date`, con su horario
+ * (propio o del negocio). Criterio: el que tenga menos citas activas ese día
+ * y, en empate, el más antiguo (orden de `employees`, que llega por
+ * antigüedad; `created_at` desempata si viene). null si nadie está libre.
+ */
+export function pickFreeEmployee(params: {
+  employees: AssignableEmployee[];
+  availability: AvailabilityWindow[];
+  date: string;
+  start: string;
+  end: string;
+  /** Citas activas del día, con su empleado. */
+  busy: BusyInterval[];
+}): string | null {
+  const { employees, availability, date, start, end, busy } = params;
+  const s = toMinutes(start);
+  const e = toMinutes(end);
+  if (Number.isNaN(s) || Number.isNaN(e) || e <= s) return null;
+  const dayOfWeek = dayOfWeekFromDateString(date);
+
+  const free = employees
+    .map((emp, index) => ({ emp, index }))
+    .filter(({ emp }) => {
+      const windows = applicableWindows(availability, dayOfWeek, emp.id);
+      if (!isWithinWindows(windows, start, end)) return false;
+      return !overlapsBusy(start, e - s, busyForEmployee(busy, emp.id));
+    })
+    .map(({ emp, index }) => ({
+      id: emp.id,
+      index,
+      createdAt: emp.created_at ?? "",
+      count: busy.filter((b) => b.employee_id === emp.id).length,
+    }));
+
+  free.sort(
+    (a, b) =>
+      a.count - b.count ||
+      (a.createdAt && b.createdAt && a.createdAt !== b.createdAt
+        ? a.createdAt < b.createdAt
+          ? -1
+          : 1
+        : a.index - b.index)
+  );
+  return free[0]?.id ?? null;
+}
+
+/**
+ * Horario efectivo según el plan: los horarios propios de empleados son de
+ * Pro. En otro plan solo cuenta el horario del negocio.
+ */
+export function effectiveAvailability<T extends AvailabilityWindow>(
+  availability: T[],
+  allowEmployeeSchedules: boolean
+): T[] {
+  if (allowEmployeeSchedules) return availability;
+  return availability.filter((a) => a.employee_id == null);
 }

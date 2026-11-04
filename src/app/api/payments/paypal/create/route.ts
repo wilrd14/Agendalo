@@ -5,7 +5,7 @@ import { createPaypalOrder } from "@/lib/paypal";
 import { getPayPalEligibility } from "@/lib/plans";
 import { getClientIp } from "@/lib/rate-limit";
 import { randomUUID } from "crypto";
-import { isBookableEmployee } from "@/lib/booking";
+import { resolveSlotEmployee } from "@/lib/booking";
 
 export const dynamic = "force-dynamic";
 
@@ -133,12 +133,31 @@ export async function POST(req: NextRequest) {
 
     // Empleado elegido: debe ser del negocio y estar activo. Se guarda en la
     // sesión para que la cita lo conserve al finalizar el pago.
+    //
+    // Antes de cobrar se comprueba que la franja siga libre: el empleado
+    // elegido no tiene otra cita, o (con «Quien esté disponible» en un negocio
+    // con empleados) al menos uno trabaja y está libre. La sesión guarda solo
+    // el empleado ELEGIDO: si fue «Quien esté disponible» queda null y el
+    // empleado se asigna en finalizePaypalPayment, justo antes de crear la
+    // cita, cuando la ocupación ya es la definitiva.
     const employeeId = body.employeeId ?? null;
-    if (employeeId && !(await isBookableEmployee(supabase, body.businessId, employeeId))) {
-      return NextResponse.json(
-        { error: "Esa persona no está disponible para reservar." },
-        { status: 400 }
-      );
+    const slot = await resolveSlotEmployee(supabase, {
+      businessId: body.businessId,
+      employeeId,
+      date: body.appointmentDate,
+      startTime: body.startTime,
+      endTime: body.endTime,
+    });
+    if (!slot.ok) {
+      return slot.reason === "employee"
+        ? NextResponse.json(
+            { error: "Esa persona no está disponible para reservar." },
+            { status: 400 }
+          )
+        : NextResponse.json(
+            { error: "Ese horario ya no está disponible, elige otro." },
+            { status: 409 }
+          );
     }
 
     const price = Number(service.price);

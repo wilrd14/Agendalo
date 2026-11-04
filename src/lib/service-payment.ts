@@ -3,7 +3,7 @@ import { capturePaypalOrder } from "@/lib/paypal";
 import { isPastSlot } from "@/lib/availability";
 import { nowInTimezone } from "@/lib/business-time";
 import {
-  hasOverlappingAppointment,
+  resolveSlotEmployee,
   resolveClientIdByEmail,
   saveClientPhoneIfEmpty,
 } from "@/lib/booking";
@@ -91,27 +91,30 @@ export async function finalizePaypalPayment(
     return { success: false, error: "La fecha de la cita ya pasó" };
   }
 
-  // Empleado elegido al reservar (migración 0022). Sesiones antiguas no lo
-  // tienen.
-  const employeeId: string | null = session.employee_id ?? null;
-
-  // M-4: reject if there's already a confirmed/pending appointment for the
-  // same business + date + overlapping time range. La migración 0021 añade un
-  // exclusion constraint que lo garantiza en la base.
-  const overlapping = await hasOverlappingAppointment(supabase, {
+  // Empleado elegido al reservar (migración 0022). Sesiones antiguas o con
+  // «Quien esté disponible» no lo tienen: entonces se asigna aquí, justo
+  // antes de cobrar, un empleado libre en esa franja (menos citas ese día y,
+  // en empate, el más antiguo). Negocio sin empleados: regla por negocio.
+  // M-4: si nadie está libre (o el elegido ya está ocupado) no se cobra. El
+  // exclusion constraint de la migración 0024 lo garantiza en la base.
+  const slot = await resolveSlotEmployee(supabase, {
     businessId: session.business_id,
-    employeeId,
+    employeeId: session.employee_id ?? null,
     date: session.appointment_date,
     startTime: session.start_time,
     endTime: session.end_time,
   });
 
-  if (overlapping) {
+  if (!slot.ok) {
     return {
       success: false,
-      error: "Ese horario ya no está disponible, elige otro.",
+      error:
+        slot.reason === "employee"
+          ? "Esa persona ya no está disponible para reservar. Elige otra."
+          : "Ese horario ya no está disponible, elige otro.",
     };
   }
+  const employeeId = slot.employeeId;
 
   let capture;
   try {

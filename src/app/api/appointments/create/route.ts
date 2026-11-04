@@ -12,7 +12,12 @@ import {
   minutesToTime,
   toMinutes,
 } from "@/lib/availability";
-import { hasOverlappingAppointment, resolveClientIdByEmail } from "@/lib/booking";
+import {
+  hasOverlappingAppointment,
+  resolveClientIdByEmail,
+  saveClientPhoneIfEmpty,
+} from "@/lib/booking";
+import { sendBookingEmail } from "@/lib/appointment-emails";
 
 export const dynamic = "force-dynamic";
 
@@ -150,6 +155,7 @@ export async function POST(req: NextRequest) {
 
     const overlapping = await hasOverlappingAppointment(supabase, {
       businessId: body.businessId,
+      employeeId,
       date: body.date,
       startTime: body.startTime,
       endTime,
@@ -192,6 +198,13 @@ export async function POST(req: NextRequest) {
       }
       return jsonError(genericError("appointments/create: insert failed", insertError), 500);
     }
+
+    // El teléfono que escribió al reservar queda en su perfil si no tenía.
+    await saveClientPhoneIfEmpty(supabase, clientId, body.clientPhone);
+
+    // Correo «Recibimos tu reserva» (best-effort): destinatario y contenido
+    // salen de la cita guardada, no del navegador.
+    await sendBookingEmail(supabase, appointment.id, { kind: "pending" });
 
     return NextResponse.json(
       {

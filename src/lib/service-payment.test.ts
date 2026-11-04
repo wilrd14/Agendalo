@@ -23,8 +23,8 @@ vi.mock("@/lib/paypal", () => ({
   capturePaypalOrder: mockCapture,
 }));
 
-vi.mock("@/lib/resend/send-email", () => ({
-  sendEmail: mockSendEmail,
+vi.mock("@/lib/appointment-emails", () => ({
+  sendBookingEmail: mockSendEmail,
 }));
 
 import { finalizePaypalPayment } from "@/lib/service-payment";
@@ -83,9 +83,16 @@ function makeQuery(handlers: Record<string, any> | undefined) {
       })
     : vi.fn().mockResolvedValue({ data: null, error: null });
 
+  // Default update: `.eq()` resolves like a query and also allows a final
+  // `.or()` (saveClientPhoneIfEmpty).
+  const updateResult = () => {
+    const r: any = Promise.resolve({ data: null, error: null });
+    r.or = handlers?.or ?? vi.fn().mockResolvedValue({ data: null, error: null });
+    return r;
+  };
   q.update = handlers?.update
     ? vi.fn().mockReturnValue({ eq: vi.fn().mockImplementation(handlers.update) })
-    : vi.fn().mockReturnValue({ eq: vi.fn().mockResolvedValue({ data: null, error: null }) });
+    : vi.fn().mockReturnValue({ eq: vi.fn().mockImplementation(updateResult) });
 
   q.single = vi.fn();
 
@@ -311,6 +318,91 @@ describe("finalizePaypalPayment", () => {
     expect(result.paidAmount).toBe(16.67);
     expect(mockCapture).toHaveBeenCalledWith("ORD-X");
     expect(mockSendEmail).toHaveBeenCalledTimes(1);
+    expect(mockSendEmail).toHaveBeenCalledWith(expect.anything(), "appt-1", {
+      kind: "paid",
+      usd: 16.67,
+      local: 1000,
+      currency: "DOP",
+    });
+  });
+
+  it("pasa el empleado de la sesión a la cita, guarda el teléfono y avisa del depósito", async () => {
+    const apptInsert = vi.fn().mockResolvedValue({ data: { id: "appt-9" }, error: null });
+    const phoneOr = vi.fn().mockResolvedValue({ data: null, error: null });
+    let apptPayload: any = null;
+    setQueries({
+      payment_sessions: {
+        maybeSingle: vi.fn().mockResolvedValue({
+          data: {
+            ...session,
+            employee_id: "emp-ana",
+            client_phone: "809-555-0101",
+            session_type: "deposit",
+            amount_dop: 200,
+            amount_usd: 3.33,
+          },
+          error: null,
+        }),
+        update: vi.fn().mockResolvedValue({ data: null, error: null }),
+      },
+      users: {
+        maybeSingle: vi.fn().mockResolvedValue({ data: { id: "client-1" }, error: null }),
+        or: phoneOr,
+      },
+      businesses: {
+        maybeSingle: vi.fn().mockResolvedValue({ data: { name: "Mi Negocio" }, error: null }),
+      },
+      appointments: { insert: apptInsert },
+      payments: { insert: vi.fn().mockResolvedValue({ data: null, error: null }) },
+    });
+    const realFrom = fromImpl.current!;
+    fromImpl.current = (table: string) => {
+      const q = realFrom(table);
+      if (table === "appointments") {
+        const insert = q.insert;
+        q.insert = vi.fn((payload: any) => {
+          apptPayload = payload;
+          return insert(payload);
+        });
+      }
+      return q;
+    };
+
+    mockCapture.mockResolvedValueOnce({
+      captureId: "CAP-9",
+      status: "COMPLETED",
+      amount: { value: "3.33", currency_code: "USD" },
+    });
+
+    const result = await finalizePaypalPayment("sess-1", "ORD-X");
+    expect(result.success).toBe(true);
+    expect(apptPayload).toMatchObject({
+      employee_id: "emp-ana",
+      deposit_amount: 200,
+      deposit_status: "paid",
+    });
+    expect(phoneOr).toHaveBeenCalledWith("phone.is.null,phone.eq.");
+    expect(mockSendEmail).toHaveBeenCalledWith(expect.anything(), "appt-9", {
+      kind: "deposit",
+      usd: 3.33,
+      local: 200,
+      currency: "DOP",
+    });
+  });
+
+  it("rechaza una sesión cancelada (el cliente volvió de PayPal sin pagar)", async () => {
+    setQueries({
+      payment_sessions: {
+        maybeSingle: vi.fn().mockResolvedValue({
+          data: { ...session, status: "cancelled" },
+          error: null,
+        }),
+      },
+    });
+    const result = await finalizePaypalPayment("sess-1", "ORD-X");
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/canceló/);
+    expect(mockCapture).not.toHaveBeenCalled();
   });
 
   it("crea el usuario cliente vía admin si no existe", async () => {

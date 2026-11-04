@@ -78,6 +78,7 @@ export default function BookingFlow({
   depositType,
   depositPercentage,
   depositFixedAmount,
+  defaultClient,
 }: {
   business: BusinessProps;
   services: Service[];
@@ -92,6 +93,8 @@ export default function BookingFlow({
   depositType?: "percentage" | "fixed";
   depositPercentage?: number;
   depositFixedAmount?: number;
+  /** Datos del cliente con sesión, para prerrellenar «Tus datos». */
+  defaultClient?: { name?: string | null; email?: string | null; phone?: string | null } | null;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -106,9 +109,9 @@ export default function BookingFlow({
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
-  const [clientName, setClientName] = useState("");
-  const [clientEmail, setClientEmail] = useState("");
-  const [clientPhone, setClientPhone] = useState("");
+  const [clientName, setClientName] = useState(defaultClient?.name ?? "");
+  const [clientEmail, setClientEmail] = useState(defaultClient?.email ?? "");
+  const [clientPhone, setClientPhone] = useState(defaultClient?.phone ?? "");
   const [notes, setNotes] = useState("");
   const [loading, setLoading] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -233,37 +236,7 @@ export default function BookingFlow({
         insertedAppt?.endTime ??
         computeEndTime(selectedTime, selectedService.duration_minutes);
 
-      const cancelUrl = insertedAppt?.cancelToken
-        ? `${window.location.origin}/cancelar/${insertedAppt.cancelToken}`
-        : undefined;
-
-      // Send confirmation email (best-effort, don't block)
-      try {
-        await fetch("/api/emails/appointment-confirmation", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            to: clientEmail,
-            data: {
-              businessName: business.name,
-              clientName,
-              serviceName: selectedService.name,
-              date: format(selectedDate, "EEEE, d 'de' MMMM, yyyy", {
-                locale: es,
-              }),
-              startTime: selectedTime,
-              endTime,
-              price: selectedService.price.toLocaleString("es-DO"),
-              currency: business.currency,
-              appointmentId: insertedAppt?.id,
-              cancelUrl,
-            },
-          }),
-        });
-      } catch (emailErr) {
-        console.error("Error enviando email:", emailErr);
-      }
-
+      // El correo de confirmación lo envía el servidor al crear la cita.
       setConfirmed(true);
       if (selectedDate) {
         const [ch, cm] = endTime.split(":").map(Number);
@@ -312,6 +285,7 @@ export default function BookingFlow({
         body: JSON.stringify({
           businessId: business.id,
           serviceId: selectedService.id,
+          employeeId,
           serviceName: selectedService.name,
           price: Number(selectedService.price),
           currency: business.currency,
@@ -383,6 +357,7 @@ export default function BookingFlow({
         body: JSON.stringify({
           businessId: business.id,
           serviceId: selectedService.id,
+          employeeId,
           serviceName: selectedService.name,
           price: Number(selectedService.price),
           currency: business.currency,

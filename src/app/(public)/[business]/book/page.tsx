@@ -101,6 +101,30 @@ export default async function BookPage({
     paypalEligibility.allowed &&
     hasConfiguredPaypal;
 
+  // Cliente con sesión: se prerrellenan nombre, email y teléfono en «Tus
+  // datos». RLS deja a cada usuario leer su propia fila de users.
+  let defaultClient: { name: string | null; email: string | null; phone: string | null } | null =
+    null;
+  try {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (user) {
+      const { data: profile } = await supabase
+        .from("users")
+        .select("full_name, email, phone")
+        .eq("id", user.id)
+        .maybeSingle();
+      defaultClient = {
+        name: profile?.full_name ?? null,
+        email: profile?.email ?? user.email ?? null,
+        phone: profile?.phone ?? null,
+      };
+    }
+  } catch {
+    defaultClient = null;
+  }
+
   const businessProps = {
     id: businessData.id,
     name: businessData.name,
@@ -138,6 +162,7 @@ export default async function BookPage({
         depositType={(businessData.deposit_type as "percentage" | "fixed") ?? "percentage"}
         depositPercentage={Number(businessData.deposit_percentage ?? 20)}
         depositFixedAmount={Number(businessData.deposit_fixed_amount ?? 0)}
+        defaultClient={defaultClient}
       />
     </main>
   );

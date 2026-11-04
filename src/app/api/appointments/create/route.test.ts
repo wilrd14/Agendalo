@@ -2,12 +2,15 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 
-const { mockCreateUser, mockGetUser, tables, inserted } = vi.hoisted(() => ({
-  mockCreateUser: vi.fn(),
-  mockGetUser: vi.fn(),
-  tables: { current: {} as Record<string, any> },
-  inserted: { current: null as any },
-}));
+const { mockCreateUser, mockGetUser, mockSendBookingEmail, tables, inserted, updates } =
+  vi.hoisted(() => ({
+    mockCreateUser: vi.fn(),
+    mockGetUser: vi.fn(),
+    mockSendBookingEmail: vi.fn(async () => true),
+    tables: { current: {} as Record<string, any> },
+    inserted: { current: null as any },
+    updates: { current: [] as { table: string; payload: any; or?: string }[] },
+  }));
 
 /**
  * Query builder falso: todos los filtros encadenan; los terminales devuelven
@@ -23,6 +26,15 @@ function makeQuery(table: string) {
   q.limit = vi.fn(async () => ({ data: cfg.overlapping ?? [], error: null }));
   // `availability` termina en el último .eq(): se resuelve como thenable.
   q.then = (resolve: any) => resolve({ data: cfg.rows ?? [], error: null });
+  q.update = vi.fn((payload: any) => {
+    const entry: { table: string; payload: any; or?: string } = { table, payload };
+    updates.current.push(entry);
+    q.or = vi.fn((filter: string) => {
+      entry.or = filter;
+      return q;
+    });
+    return q;
+  });
   q.insert = vi.fn((payload: any) => {
     inserted.current = payload;
     return {
@@ -48,6 +60,10 @@ vi.mock("@/lib/supabase/server", () => ({
 vi.mock("@/lib/rate-limit", () => ({
   getClientIp: () => "1.2.3.4",
   isRateLimited: vi.fn(async () => false),
+}));
+
+vi.mock("@/lib/appointment-emails", () => ({
+  sendBookingEmail: mockSendBookingEmail,
 }));
 
 import { POST } from "./route";
@@ -92,6 +108,8 @@ function request(body: Record<string, unknown>) {
 beforeEach(() => {
   tables.current = baseTables();
   inserted.current = null;
+  updates.current = [];
+  mockSendBookingEmail.mockClear();
   mockGetUser.mockResolvedValue({ data: { user: null } });
   mockCreateUser.mockResolvedValue({ data: { user: { id: "new-user" } }, error: null });
 });
@@ -118,6 +136,33 @@ describe("POST /api/appointments/create", () => {
       status: "pending",
     });
     expect(inserted.current.cancel_token).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("envía el correo de reserva pendiente desde el servidor", async () => {
+    const res = await POST(request({}));
+    expect(res.status).toBe(201);
+    expect(mockSendBookingEmail).toHaveBeenCalledWith(expect.anything(), "appt-1", {
+      kind: "pending",
+    });
+  });
+
+  it("guarda el teléfono en users.phone solo si estaba vacío", async () => {
+    const res = await POST(request({ clientPhone: " 809-555-0101 " }));
+    expect(res.status).toBe(201);
+    const phoneUpdate = updates.current.find((u) => u.table === "users");
+    expect(phoneUpdate?.payload).toEqual({ phone: "809-555-0101" });
+    expect(phoneUpdate?.or).toBe("phone.is.null,phone.eq.");
+  });
+
+  it("sin teléfono no toca el perfil del cliente", async () => {
+    await POST(request({}));
+    expect(updates.current.find((u) => u.table === "users")).toBeUndefined();
+  });
+
+  it("no envía correo si la reserva falla", async () => {
+    tables.current = baseTables({ appointments: { overlapping: [{ id: "otra" }] } });
+    await POST(request({}));
+    expect(mockSendBookingEmail).not.toHaveBeenCalled();
   });
 
   it("cliente recurrente sin sesión: usa el id existente y no crea cuenta", async () => {

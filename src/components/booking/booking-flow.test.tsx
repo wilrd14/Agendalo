@@ -135,9 +135,44 @@ describe("BookingFlow - pago PayPal", () => {
     expect(body.price).toBe(1000);
     expect(body.currency).toBe("DOP");
     expect(body.conversionRate).toBe(60);
+    expect(body.employeeId).toBeNull();
     expect(assignMock).toHaveBeenCalledWith(
       "https://paypal.com/approve"
     );
+  });
+
+  it("envía el empleado elegido a PayPal (pago completo y depósito)", async () => {
+    for (const [route, extra, label] of [
+      ["/api/payments/paypal/create", {}, "Pagar ahora con PayPal (USD)"],
+      [
+        "/api/payments/paypal/create-deposit",
+        { depositRequired: true, depositType: "percentage", depositPercentage: 20 },
+        "Pagar depósito con PayPal (USD)",
+      ],
+    ] as const) {
+      mockFetch({ [route]: { json: { approveUrl: "https://paypal.com/approve" } } });
+      const { unmount } = render(
+        <BookingFlow
+          {...baseProps({
+            paypalEnabled: true,
+            paypalConversionRate: 60,
+            employees: [{ id: "emp-1", name: "Ana" }],
+            ...extra,
+          })}
+        />
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Ana" }));
+      await pickFutureDay();
+      fireEvent.click(await screen.findByRole("button", { name: /^09:00$/ }));
+      fireEvent.click(screen.getByText("Continuar"));
+      await screen.findByText("Tus datos de contacto");
+      await fillContact();
+      fireEvent.click(screen.getByText(label));
+      await waitFor(() => expect(fetchCalls(route)).toHaveLength(1));
+      const body = JSON.parse(fetchCalls(route)[0][1].body);
+      expect(body.employeeId).toBe("emp-1");
+      unmount();
+    }
   });
 
   it("deshabilita el botón PayPal si falta el email o el nombre", async () => {
@@ -205,7 +240,16 @@ describe("BookingFlow - disponibilidad", () => {
 });
 
 describe("BookingFlow - reserva sin pago online", () => {
-  it("reserva con POST /api/appointments/create y envía el email de confirmación", async () => {
+  it("prerrellena nombre, email y teléfono del cliente con sesión", async () => {
+    await goToStep3({
+      defaultClient: { name: "Ana Pérez", email: "ana@example.com", phone: "809-555-0101" },
+    });
+    expect(screen.getByLabelText("Nombre completo")).toHaveValue("Ana Pérez");
+    expect(screen.getByLabelText("Email")).toHaveValue("ana@example.com");
+    expect(screen.getByLabelText(/Teléfono/)).toHaveValue("809-555-0101");
+  });
+
+  it("reserva con POST /api/appointments/create sin mandar correos desde el navegador", async () => {
     mockFetch({
       "/api/appointments/create": {
         status: 201,
@@ -229,11 +273,8 @@ describe("BookingFlow - reserva sin pago online", () => {
     });
     expect(body.endTime).toBeUndefined();
 
-    const [, emailOpts] = fetchCalls("/api/emails/appointment-confirmation")[0];
-    const emailBody = JSON.parse(emailOpts.body);
-    expect(emailBody.to).toBe("cliente@example.com");
-    expect(emailBody.data.appointmentId).toBe("appt-1");
-    expect(emailBody.data.cancelUrl).toMatch(/\/cancelar\/tok-cancel$/);
+    // El correo lo envía el servidor (C-4): el navegador no llama a /api/emails.
+    expect(fetchCalls("/api/emails")).toHaveLength(0);
     expect(toast.success).toHaveBeenCalled();
   });
 

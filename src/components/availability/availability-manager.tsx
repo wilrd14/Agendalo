@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useSupabaseBrowser } from "@/lib/use-supabase-browser";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { TimeSelect } from "@/components/availability/time-select";
 import { SettingsSection } from "@/components/settings/settings-section";
 import { toast } from "sonner";
 import { Save } from "lucide-react";
@@ -173,20 +173,16 @@ export default function AvailabilityManager({
               </label>
               {state?.active ? (
                 <div className="flex flex-wrap items-center gap-2 pl-7 sm:pl-0">
-                  <Input
-                    type="time"
+                  <TimeSelect
                     aria-label={`${d.label}, desde`}
                     value={state.start}
-                    onChange={(e) => updateDayTime(d.value, "start", e.target.value)}
-                    className="w-32 tabular"
+                    onChange={(v) => updateDayTime(d.value, "start", v)}
                   />
                   <span aria-hidden="true" className="text-muted-foreground">a</span>
-                  <Input
-                    type="time"
+                  <TimeSelect
                     aria-label={`${d.label}, hasta`}
                     value={state.end}
-                    onChange={(e) => updateDayTime(d.value, "end", e.target.value)}
-                    className="w-32 tabular"
+                    onChange={(v) => updateDayTime(d.value, "end", v)}
                   />
                 </div>
               ) : (

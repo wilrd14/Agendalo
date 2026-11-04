@@ -8,14 +8,17 @@ import { Input } from "@/components/ui/input";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import { Download, FileText, Lock, Search } from "lucide-react";
-import { formatMoney } from "@/lib/money";
+import { formatMoney, totalsByCurrency } from "@/lib/money";
+import { cn } from "@/lib/utils";
 import type { BusinessPlan } from "@/lib/plans";
+
+export type PaymentMethod = "paypal" | "transfer" | "cash";
 
 export interface PaymentRow {
   id: string;
   amount: number;
   currency: string;
-  method: "paypal" | "transfer";
+  method: PaymentMethod;
   status: string;
   paypal_transaction_id: string | null;
   /** True when this payment was a deposit, not the full service price (QA-7). */
@@ -26,14 +29,8 @@ export interface PaymentRow {
     start_time: string;
     date: string;
     services: { name: string } | null;
+    users?: { full_name: string | null } | null;
   } | null;
-}
-
-export interface PaymentStats {
-  total: number;
-  completedCount: number;
-  pendingCount: number;
-  count: number;
 }
 
 /** Estado como marca + palabra: la forma distingue, el color solo señala lo fallido. */
@@ -47,19 +44,45 @@ const statusConfig: Record<
   refunded: { label: "Reembolsado", dot: "bg-muted-foreground/50", text: "text-muted-foreground" },
 };
 
-const methodLabel: Record<string, string> = {
+export const methodLabel: Record<string, string> = {
   paypal: "PayPal",
   transfer: "Transferencia",
+  cash: "Efectivo",
 };
+
+const EXPORT_HEADERS = [
+  "Cliente",
+  "Servicio",
+  "Fecha de la cita",
+  "Fecha del cobro",
+  "Tipo",
+  "Método",
+  "Estado",
+  "Monto",
+  "Referencia",
+];
+
+function appointmentDate(p: PaymentRow): string | null {
+  const a = p.appointments;
+  if (!a?.date) return null;
+  const day = format(new Date(a.date + "T00:00:00"), "dd/MM/yyyy");
+  return a.start_time ? `${day} ${a.start_time.slice(0, 5)}` : day;
+}
+
+function paidDate(p: PaymentRow): string {
+  return format(new Date(p.created_at), "dd/MM/yyyy");
+}
+
+function clientName(p: PaymentRow): string | null {
+  return p.appointments?.users?.full_name || null;
+}
 
 export default function PaymentsList({
   payments,
-  stats,
   defaultCurrency,
   plan,
 }: {
   payments: PaymentRow[];
-  stats: PaymentStats;
   defaultCurrency: string;
   plan: BusinessPlan;
 }) {
@@ -75,23 +98,40 @@ export default function PaymentsList({
       return (
         p.paypal_transaction_id?.toLowerCase().includes(q) ||
         p.appointments?.services?.name?.toLowerCase().includes(q) ||
-        format(new Date(p.created_at), "dd/MM/yyyy").includes(q)
+        clientName(p)?.toLowerCase().includes(q) ||
+        paidDate(p).includes(q) ||
+        appointmentDate(p)?.includes(q)
       );
     });
   }, [payments, filter, search]);
 
-  const currency = payments[0]?.currency ?? defaultCurrency;
+  // Ingresos: solo pagos completados y siempre separados por moneda
+  // (los depósitos de PayPal entran en USD; los manuales, en DOP).
+  const income = useMemo(() => totalsByCurrency(payments, defaultCurrency), [payments, defaultCurrency]);
+  const completedCount = payments.filter((p) => p.status === "completed").length;
+  const pendingCount = payments.filter((p) => p.status === "pending").length;
 
   const buildExportRows = () =>
-    filtered.map((p) => ({
-      service: p.appointments?.services?.name ?? "—",
-      date: format(new Date(p.created_at), "d 'de' MMMM, yyyy", { locale: es }),
-      amount: `${Number(p.amount).toFixed(2)} ${p.currency}`,
-      type: p.is_deposit ? "Depósito" : "Pago completo",
-      method: methodLabel[p.method] ?? p.method,
-      status: statusConfig[p.status]?.label ?? p.status,
-      reference: p.paypal_transaction_id ?? "—",
-    }));
+    filtered.map((p) => [
+      clientName(p) ?? "—",
+      p.appointments?.services?.name ?? "—",
+      appointmentDate(p) ?? "—",
+      paidDate(p),
+      p.is_deposit ? "Depósito" : "Pago completo",
+      methodLabel[p.method] ?? p.method,
+      statusConfig[p.status]?.label ?? p.status,
+      formatMoney(p.amount, p.currency),
+      p.paypal_transaction_id ?? "—",
+    ]);
+
+  /** Totales cobrados (solo completados) de lo exportado, una fila por moneda. */
+  const buildExportTotals = () =>
+    totalsByCurrency(filtered, defaultCurrency).map((t) => {
+      const row = EXPORT_HEADERS.map(() => "");
+      row[0] = `Total cobrado ${t.currency}`;
+      row[EXPORT_HEADERS.indexOf("Monto")] = formatMoney(t.amount, t.currency);
+      return row;
+    });
 
   const downloadBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
@@ -113,15 +153,11 @@ export default function PaymentsList({
 
   const exportCsv = () => {
     if (!isPro) return;
-    const rows = buildExportRows();
-    const headers = ["Servicio", "Fecha", "Monto", "Tipo", "Método", "Estado", "Referencia"];
+    const toLine = (fields: string[]) => fields.map((f) => escapeCsvField(String(f))).join(",");
     const lines = [
-      headers.join(","),
-      ...rows.map((r) =>
-        [r.service, r.date, r.amount, r.type, r.method, r.status, r.reference]
-          .map((field) => escapeCsvField(String(field)))
-          .join(",")
-      ),
+      toLine(EXPORT_HEADERS),
+      ...buildExportRows().map(toLine),
+      ...buildExportTotals().map(toLine),
     ];
     const csvContent = "﻿" + lines.join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
@@ -135,7 +171,7 @@ export default function PaymentsList({
       import("jspdf"),
       import("jspdf-autotable"),
     ]);
-    const doc = new jsPDF();
+    const doc = new jsPDF({ orientation: "landscape" });
     doc.setFontSize(14);
     doc.text("Reporte de pagos — Agendalo", 14, 18);
     doc.setFontSize(10);
@@ -146,13 +182,14 @@ export default function PaymentsList({
       25
     );
 
-    const rows = buildExportRows();
     autoTable(doc, {
       startY: 32,
-      head: [["Servicio", "Fecha", "Monto", "Tipo", "Método", "Estado", "Referencia"]],
-      body: rows.map((r) => [r.service, r.date, r.amount, r.type, r.method, r.status, r.reference]),
-      styles: { fontSize: 9 },
+      head: [EXPORT_HEADERS],
+      body: buildExportRows(),
+      foot: buildExportTotals(),
+      styles: { fontSize: 8 },
       headStyles: { fillColor: [20, 20, 20] },
+      footStyles: { fillColor: [236, 236, 231], textColor: [20, 20, 20] },
     });
 
     const filename = `agendalo-pagos-${format(new Date(), "yyyy-MM-dd")}.pdf`;
@@ -161,27 +198,43 @@ export default function PaymentsList({
 
   const proHint = "Los reportes exportables son una función del plan Pro";
 
+  // En el teléfono cada fila se apila como tarjeta: se ve el tipo, el método y
+  // el estado sin desplazar la tabla. Desde md vuelve a ser una tabla.
+  const cell = "md:table-cell md:px-4 md:py-3 md:align-top";
+
   return (
     <div className="space-y-8">
       {/* Cifras: una franja dividida, el ingreso cobrado es el dato que importa */}
       <dl className="grid grid-cols-2 border-y border-foreground bg-card md:grid-cols-[2fr_1fr_1fr_1fr]">
         <div className="col-span-2 border-b border-border px-4 py-4 md:col-span-1 md:border-b-0 md:border-r">
           <dt className="text-sm text-muted-foreground">Ingresos cobrados</dt>
-          <dd className="mt-1 font-display text-4xl tabular sm:text-5xl">
-            <span className="marker">{formatMoney(stats.total, currency)}</span>
+          <dd className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 font-display text-4xl tabular sm:text-5xl">
+            {income.length === 0 ? (
+              <span className="marker">{formatMoney(0, defaultCurrency)}</span>
+            ) : (
+              <span className="marker">
+                {income.map((t, i) => (
+                  <span key={t.currency} className="whitespace-nowrap">
+                    {i > 0 && <span aria-hidden className="px-2 text-muted-foreground">·</span>}
+                    {i > 0 && <span className="sr-only"> y </span>}
+                    {formatMoney(t.amount, t.currency)}
+                  </span>
+                ))}
+              </span>
+            )}
           </dd>
         </div>
         <div className="border-r border-border px-4 py-4">
           <dt className="text-sm text-muted-foreground">Completados</dt>
-          <dd className="mt-1 text-2xl font-bold tabular">{stats.completedCount}</dd>
+          <dd className="mt-1 text-2xl font-bold tabular">{completedCount}</dd>
         </div>
         <div className="px-4 py-4 md:border-r md:border-border">
           <dt className="text-sm text-muted-foreground">Pendientes</dt>
-          <dd className="mt-1 text-2xl font-bold tabular">{stats.pendingCount}</dd>
+          <dd className="mt-1 text-2xl font-bold tabular">{pendingCount}</dd>
         </div>
         <div className="col-span-2 border-t border-border px-4 py-4 md:col-span-1 md:border-t-0">
           <dt className="text-sm text-muted-foreground">Registros</dt>
-          <dd className="mt-1 text-2xl font-bold tabular">{stats.count}</dd>
+          <dd className="mt-1 text-2xl font-bold tabular">{payments.length}</dd>
         </div>
       </dl>
 
@@ -261,7 +314,7 @@ export default function PaymentsList({
             <Input
               id="payments-search"
               className="pl-9"
-              placeholder="Buscar por servicio, transacción o fecha..."
+              placeholder="Buscar por cliente, servicio, transacción o fecha..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -277,15 +330,16 @@ export default function PaymentsList({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto bg-card">
-            <table className="w-full min-w-[760px] text-sm">
+          <div className="bg-card">
+            <table className="block w-full text-sm md:table">
               <caption className="sr-only">
                 {filtered.length} pagos{filter !== "all" ? `, filtrados por ${statusConfig[filter]?.label ?? filter}` : ""}
               </caption>
-              <thead>
+              <thead className="hidden md:table-header-group">
                 <tr className="border-b border-foreground text-left text-xs text-muted-foreground">
-                  <th scope="col" className="px-4 py-2.5 font-normal">Servicio</th>
-                  <th scope="col" className="px-4 py-2.5 text-right font-normal">Fecha</th>
+                  <th scope="col" className="px-4 py-2.5 font-normal">Servicio y cliente</th>
+                  <th scope="col" className="px-4 py-2.5 font-normal">Cita</th>
+                  <th scope="col" className="px-4 py-2.5 font-normal">Cobro</th>
                   <th scope="col" className="px-4 py-2.5 text-right font-normal">Monto</th>
                   <th scope="col" className="px-4 py-2.5 font-normal">Tipo</th>
                   <th scope="col" className="px-4 py-2.5 font-normal">Método</th>
@@ -293,21 +347,42 @@ export default function PaymentsList({
                   <th scope="col" className="px-4 py-2.5 font-normal">Referencia</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="block md:table-row-group">
                 {filtered.map((p) => {
                   const st = statusConfig[p.status];
+                  const refunded = p.status === "refunded";
+                  const apptDate = appointmentDate(p);
                   return (
-                    <tr key={p.id} className="border-b border-border last:border-0">
-                      <td className="max-w-[16rem] truncate px-4 py-3 font-semibold text-foreground">
-                        {p.appointments?.services?.name ?? <span className="text-muted-foreground">—</span>}
+                    <tr
+                      key={p.id}
+                      className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-border px-4 py-3 last:border-0 md:table-row md:p-0"
+                    >
+                      <td className={cn(cell, "order-1 min-w-0 flex-1 md:max-w-[16rem]")}>
+                        <span className="block truncate font-semibold text-foreground">
+                          {p.appointments?.services?.name ?? <span className="text-muted-foreground">—</span>}
+                        </span>
+                        <span className="block truncate text-muted-foreground">
+                          {clientName(p) ?? "Cliente"}
+                        </span>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right text-muted-foreground tabular">
-                        {format(new Date(p.created_at), "dd/MM/yyyy")}
+                      <td className={cn(cell, "order-3 w-full whitespace-nowrap text-muted-foreground tabular md:w-auto")}>
+                        <span className="md:hidden">Cita: </span>
+                        {apptDate ?? "—"}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-semibold text-foreground tabular">
+                      <td className={cn(cell, "order-4 w-full whitespace-nowrap text-muted-foreground tabular md:w-auto")}>
+                        <span className="md:hidden">Cobrado: </span>
+                        {paidDate(p)}
+                      </td>
+                      <td
+                        className={cn(
+                          cell,
+                          "order-2 shrink-0 whitespace-nowrap text-right font-semibold tabular",
+                          refunded ? "text-muted-foreground line-through" : "text-foreground"
+                        )}
+                      >
                         {formatMoney(p.amount, p.currency)}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3">
+                      <td className={cn(cell, "order-5 whitespace-nowrap")}>
                         {p.is_deposit ? (
                           <Badge variant="outline" className="border-foreground text-foreground">
                             Depósito
@@ -316,18 +391,24 @@ export default function PaymentsList({
                           <span className="text-muted-foreground">Pago completo</span>
                         )}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">
+                      <td className={cn(cell, "order-6 whitespace-nowrap text-muted-foreground")}>
                         {methodLabel[p.method] ?? p.method}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3">
+                      <td className={cn(cell, "order-7 whitespace-nowrap")}>
                         <span className={`inline-flex items-center gap-1.5 ${st?.text ?? "text-foreground"}`}>
                           <span aria-hidden="true" className={`size-2 flex-none ${st?.dot ?? "bg-muted-foreground"}`} />
                           {st?.label ?? p.status}
                         </span>
                       </td>
-                      <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
+                      <td
+                        className={cn(
+                          cell,
+                          "order-8 w-full font-mono text-xs text-muted-foreground md:w-auto",
+                          !p.paypal_transaction_id && "hidden"
+                        )}
+                      >
                         {p.paypal_transaction_id ? (
-                          <span title={p.paypal_transaction_id} className="block max-w-[10rem] truncate">
+                          <span title={p.paypal_transaction_id} className="block truncate md:max-w-[10rem]">
                             {p.paypal_transaction_id}
                           </span>
                         ) : (

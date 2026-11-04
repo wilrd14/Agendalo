@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useSupabaseBrowser } from "@/lib/use-supabase-browser";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { TimeSelect } from "@/components/availability/time-select";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
@@ -295,20 +296,16 @@ export default function OnboardingForm({
                   </label>
                   {state?.active ? (
                     <div className="flex flex-wrap items-center gap-2 pl-7 sm:pl-0">
-                      <Input
-                        type="time"
+                      <TimeSelect
                         aria-label={`${d.label}, desde`}
                         value={state.start}
-                        onChange={(e) => updateDayTime(d.value, "start", e.target.value)}
-                        className="w-32 tabular"
+                        onChange={(v) => updateDayTime(d.value, "start", v)}
                       />
                       <span aria-hidden="true" className="text-muted-foreground">a</span>
-                      <Input
-                        type="time"
+                      <TimeSelect
                         aria-label={`${d.label}, hasta`}
                         value={state.end}
-                        onChange={(e) => updateDayTime(d.value, "end", e.target.value)}
-                        className="w-32 tabular"
+                        onChange={(v) => updateDayTime(d.value, "end", v)}
                       />
                     </div>
                   ) : (

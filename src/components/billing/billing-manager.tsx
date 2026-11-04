@@ -3,10 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
-import { Check, Sparkles, Loader2, CreditCard, CheckCircle2 } from "lucide-react";
+import { Check, Loader2, CreditCard, CheckCircle2 } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 
@@ -24,52 +22,53 @@ interface Subscription {
 const plans: {
   id: Plan;
   name: string;
+  /** Monto que PayPal cobra cada mes (los planes de PayPal están en USD). */
   usdPrice: string;
+  /** Precio de referencia en pesos dominicanos. */
   dopPrice: string;
   tagline: string;
   features: string[];
-  highlight?: boolean;
 }[] = [
   {
     id: "basic",
     name: "Basic",
-    usdPrice: "$10",
-    dopPrice: "RD$500",
+    usdPrice: "US$85",
+    dopPrice: "RD$5,000",
     tagline: "Para negocios que empiezan",
     features: [
-      "Hasta 50 citas por mes",
-      "Página pública personalizada",
-      "Confirmaciones por email",
-      "Recordatorios por email (24h)",
-      "1 negocio",
+      "1 empleado (tú)",
+      "Página pública de reservas",
+      "Servicios, horarios y citas",
+      "Confirmaciones y recordatorios por email",
+      "Cobro por transferencia bancaria",
     ],
   },
   {
     id: "pro",
     name: "Pro",
-    usdPrice: "$20",
-    dopPrice: "RD$1,000",
+    usdPrice: "US$170",
+    dopPrice: "RD$10,000",
     tagline: "Para negocios en crecimiento",
-    highlight: true,
     features: [
-      "Citas ilimitadas",
-      "Recordatorios por SMS (opcional)",
-      "Historial de clientes avanzado",
-      "Soporte prioritario",
-      "Múltiples servicios ilimitados",
+      "Todo lo de Basic",
+      "Hasta 5 empleados con horarios propios",
+      "Cobro online con PayPal",
+      "Depósitos para garantizar citas",
+      "Reportes de pagos en CSV y PDF",
     ],
   },
 ];
 
-const statusLabel: Record<string, { label: string; className: string }> = {
-  active: { label: "Activa", className: "bg-emerald-100 text-emerald-700" },
+const statusLabel: Record<string, { label: string; dot: string; text: string }> = {
+  active: { label: "Activa", dot: "bg-foreground", text: "text-foreground" },
   approval_pending: {
     label: "Pendiente de aprobación",
-    className: "bg-amber-100 text-amber-700",
+    dot: "border-2 border-foreground bg-transparent",
+    text: "text-foreground",
   },
-  cancelled: { label: "Cancelada", className: "bg-red-100 text-red-700" },
-  past_due: { label: "Pago pendiente", className: "bg-orange-100 text-orange-700" },
-  expired: { label: "Expirada", className: "bg-muted text-muted-foreground" },
+  cancelled: { label: "Cancelada", dot: "bg-muted-foreground/50", text: "text-muted-foreground" },
+  past_due: { label: "Pago pendiente", dot: "bg-destructive", text: "text-destructive" },
+  expired: { label: "Expirada", dot: "bg-muted-foreground/50", text: "text-muted-foreground" },
 };
 
 export default function BillingManager() {
@@ -91,7 +90,7 @@ export default function BillingManager() {
   useEffect(() => {
     const subscriptionId = searchParams.get("subscription_id");
     if (searchParams.get("success") && subscriptionId) {
-      toast.success("Suscripción activada correctamente 🎉");
+      toast.success("Suscripción activada correctamente");
       window.history.replaceState({}, "", "/billing");
     } else if (searchParams.get("canceled")) {
       toast.info("Se canceló el proceso de suscripción");
@@ -147,158 +146,130 @@ export default function BillingManager() {
   const activePlan = subscription?.plan;
   const isActive =
     subscription?.status === "active" || subscription?.status === "past_due";
+  const status = statusLabel[subscription?.status ?? ""];
 
   return (
-    <div className="space-y-8">
-      {/* Current plan status */}
-      {activePlan && (
-        <Card className="border-emerald-200 bg-emerald-50">
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-primary flex items-center justify-center">
-                  <CheckCircle2 className="h-6 w-6 text-white" />
-                </div>
-                <div>
-                  <CardTitle className="text-lg">
-                    Plan {activePlan === "pro" ? "Pro" : "Basic"}
-                  </CardTitle>
-                  <CardDescription>
-                    {subscription.status
-                      ? statusLabel[subscription.status]?.label ??
-                        subscription.status
-                      : ""}
-                  </CardDescription>
-                </div>
-              </div>
-              <Badge
-                className={
-                  statusLabel[subscription.status ?? ""]?.className ??
-                  "bg-muted text-foreground/80"
-                }
-              >
-                {statusLabel[subscription.status ?? ""]?.label ??
-                  subscription.status}
-              </Badge>
+    <div className="space-y-10">
+      {/* Plan actual */}
+      {activePlan && subscription && (
+        <section
+          aria-labelledby="current-plan-title"
+          className="flex flex-col gap-4 border-y border-foreground bg-card px-4 py-5 md:flex-row md:items-center md:justify-between"
+        >
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 id="current-plan-title" className="font-display text-4xl">
+                Plan {activePlan === "pro" ? "Pro" : "Basic"}
+              </h2>
+              <span className={`inline-flex items-center gap-1.5 text-sm font-medium ${status?.text ?? "text-foreground"}`}>
+                <span aria-hidden="true" className={`size-2 flex-none ${status?.dot ?? "bg-muted-foreground"}`} />
+                {status?.label ?? subscription.status}
+              </span>
             </div>
-          </CardHeader>
-          <CardContent className="flex flex-wrap items-center justify-between gap-4">
-            <div className="space-y-1">
-              {subscription.current_period_end && (
-                <p className="text-sm text-muted-foreground">
-                  Renueva el{" "}
-                  <strong>
-                    {format(
-                      new Date(subscription.current_period_end),
-                      "d 'de' MMMM, yyyy",
-                      { locale: es }
-                    )}
-                  </strong>
-                </p>
-              )}
-              <p className="text-xs text-muted-foreground">
-                Gestionado por PayPal · {subscription.paypal_subscription_id}
+            {subscription.current_period_end && (
+              <p className="text-sm text-muted-foreground">
+                Renueva el{" "}
+                <strong className="marker font-semibold tabular">
+                  {format(
+                    new Date(subscription.current_period_end),
+                    "d 'de' MMMM, yyyy",
+                    { locale: es }
+                  )}
+                </strong>
               </p>
-            </div>
-            {isActive && (
-              <Button
-                variant="outline"
-                className="text-red-600 border-red-200"
-                onClick={cancelSubscription}
-                disabled={cancelling}
-              >
-                {cancelling ? "Cancelando..." : "Cancelar suscripción"}
-              </Button>
             )}
-          </CardContent>
-        </Card>
+            <p className="text-sm text-muted-foreground">
+              Gestionado por PayPal ·{" "}
+              <span className="font-mono text-xs break-all">{subscription.paypal_subscription_id}</span>
+            </p>
+          </div>
+          {isActive && (
+            <Button
+              variant="outline"
+              className="self-start border-destructive text-destructive hover:bg-destructive hover:text-paper md:self-center"
+              onClick={cancelSubscription}
+              disabled={cancelling}
+            >
+              {cancelling ? "Cancelando..." : "Cancelar suscripción"}
+            </Button>
+          )}
+        </section>
       )}
 
-      {/* Plans grid */}
-      <div>
-        <h2 className="text-lg font-semibold text-foreground mb-4">
+      {/* Planes */}
+      <section aria-labelledby="plans-title">
+        <h2 id="plans-title" className="mb-4 text-lg font-bold text-foreground">
           {isActive ? "Cambiar de plan" : "Elige tu plan"}
         </h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {plans.map((plan) => {
             const isCurrent = activePlan === plan.id && isActive;
             return (
-              <Card
+              <article
                 key={plan.id}
-                className={`relative ${
-                  plan.highlight
-                    ? "border-emerald-500 ring-2 ring-emerald-200"
-                    : ""
+                aria-labelledby={`plan-${plan.id}-name`}
+                className={`flex flex-col bg-card p-5 sm:p-6 ${
+                  plan.id === "pro" ? "border-2 border-foreground" : "border border-border"
                 }`}
               >
-                {plan.highlight && (
-                  <Badge className="absolute top-4 right-4 bg-primary text-white">
-                    <Sparkles className="mr-1 h-3 w-3" /> Popular
-                  </Badge>
-                )}
-                <CardHeader>
-                  <CardTitle className="text-xl">{plan.name}</CardTitle>
-                  <CardDescription>{plan.tagline}</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="flex items-baseline gap-2 mb-1">
-                    <span className="text-4xl font-bold text-foreground">
-                      {plan.usdPrice}
-                    </span>
-                    <span className="text-muted-foreground">USD / mes</span>
-                  </div>
-                  <p className="text-sm text-muted-foreground mb-6">
-                    ≈ {plan.dopPrice} (facturado en USD)
-                  </p>
-                  <ul className="space-y-2 mb-8">
-                    {plan.features.map((feature) => (
-                      <li key={feature} className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <Check className="h-4 w-4 text-emerald-600 shrink-0" />
-                        {feature}
-                      </li>
-                    ))}
-                  </ul>
+                <div className="flex items-baseline justify-between gap-3">
+                  <h3 id={`plan-${plan.id}-name`} className="text-xl font-bold">
+                    {plan.name}
+                  </h3>
+                  {isCurrent && (
+                    <span className="text-sm font-medium text-foreground">Tu plan actual</span>
+                  )}
+                </div>
+                <p className="text-sm text-muted-foreground">{plan.tagline}</p>
+
+                <p className="mt-6 flex items-baseline gap-2">
+                  <span className="font-display text-6xl tabular sm:text-7xl">{plan.dopPrice}</span>
+                  <span className="text-muted-foreground">/ mes</span>
+                </p>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Se cobra <span className="font-semibold text-foreground tabular">{plan.usdPrice}</span> al mes por PayPal.
+                </p>
+
+                <ul className="mt-6 mb-8 space-y-2.5 border-t border-border pt-5">
+                  {plan.features.map((feature) => (
+                    <li key={feature} className="flex items-start gap-2.5 text-sm text-foreground">
+                      <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2.5} />
+                      {feature}
+                    </li>
+                  ))}
+                </ul>
+
+                <div className="mt-auto">
                   {isCurrent ? (
-                    <Button disabled className="w-full">
-                      <CheckCircle2 className="mr-2 h-4 w-4" /> Tu plan actual
-                    </Button>
-                  ) : isActive ? (
-                    <Button
-                      className="w-full bg-primary hover:bg-primary/90"
-                      onClick={() => startSubscription(plan.id)}
-                      disabled={starting !== null}
-                    >
-                      {starting === plan.id ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      ) : (
-                        <CreditCard className="mr-2 h-4 w-4" />
-                      )}
-                      Cambiar a {plan.name}
+                    <Button disabled variant="secondary" className="w-full">
+                      <CheckCircle2 className="h-4 w-4" /> Tu plan actual
                     </Button>
                   ) : (
                     <Button
-                      className="w-full bg-primary hover:bg-primary/90"
+                      className="w-full"
+                      variant={plan.id === "pro" ? "default" : "outline"}
+                      size="lg"
                       onClick={() => startSubscription(plan.id)}
                       disabled={starting !== null}
                     >
                       {starting === plan.id ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        <Loader2 className="h-4 w-4 animate-spin" />
                       ) : (
-                        <CreditCard className="mr-2 h-4 w-4" />
+                        <CreditCard className="h-4 w-4" />
                       )}
-                      Empezar con {plan.name}
+                      {isActive ? `Cambiar a ${plan.name}` : `Empezar con ${plan.name}`}
                     </Button>
                   )}
-                </CardContent>
-              </Card>
+                </div>
+              </article>
             );
           })}
         </div>
-        <p className="text-xs text-muted-foreground mt-6 text-center">
-          Los pagos se procesan de forma segura a través de PayPal. Al
+        <p className="mt-6 max-w-[70ch] text-sm text-muted-foreground">
+          Los pagos se procesan de forma segura a través de PayPal, en dólares. Al
           suscribirte aceptas los términos de la facturación recurrente mensual.
         </p>
-      </div>
+      </section>
     </div>
   );
 }

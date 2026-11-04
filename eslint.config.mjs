@@ -16,6 +16,8 @@ const eslintConfig = defineConfig([
     "supabase/functions/**",
     // Coverage output (generated)
     "coverage/**",
+    // Agent worktrees (separate checkouts with their own node_modules)
+    ".claude/**",
   ]),
   {
     // Test files commonly use `any` in mocks/assertions.

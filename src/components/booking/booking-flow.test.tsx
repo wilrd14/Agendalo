@@ -185,6 +185,74 @@ describe("BookingFlow - pago PayPal", () => {
   });
 });
 
+describe("BookingFlow - elegir PayPal o transferencia", () => {
+  const transferMethod = {
+    bank_name: "Banco Popular",
+    account_holder: "Barbería Los Primos",
+    account_number: "123-456789-0",
+    transfer_notes: null,
+  };
+  const created = {
+    "/api/appointments/create": {
+      status: 201,
+      json: { id: "appt-1", cancelToken: "c", startTime: "09:00", endTime: "10:00" },
+    },
+  };
+
+  it("con ambos activos ofrece las dos opciones y PayPal muestra solo su botón", async () => {
+    await goToStep3({ paypalEnabled: true, paypalConversionRate: 60, transferMethod });
+
+    expect(screen.getByRole("radio", { name: /PayPal/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /Transferencia bancaria/ })).not.toBeChecked();
+    expect(screen.getByText("Pagar ahora con PayPal (USD)")).toBeInTheDocument();
+    expect(screen.queryByText("Confirmar reserva")).not.toBeInTheDocument();
+  });
+
+  it("eligiendo transferencia reserva y muestra la cuenta con el monto del servicio", async () => {
+    mockFetch(created);
+    await goToStep3({ paypalEnabled: true, paypalConversionRate: 60, transferMethod });
+    await fillContact();
+
+    fireEvent.click(screen.getByRole("radio", { name: /Transferencia bancaria/ }));
+    expect(screen.queryByText("Pagar ahora con PayPal (USD)")).not.toBeInTheDocument();
+    expect(screen.queryByText("Si pagas con PayPal")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Reservar y pagar por transferencia"));
+
+    expect(await screen.findByText("Paga por transferencia")).toBeInTheDocument();
+    expect(fetchCalls("/api/appointments/create")).toHaveLength(1);
+    expect(fetchCalls("/api/payments/paypal")).toHaveLength(0);
+    expect(screen.getByText("123-456789-0")).toBeInTheDocument();
+    expect(screen.getByText("Monto").nextSibling).toHaveTextContent("RD$1,000");
+  });
+
+  it("con depósito, transferir el depósito muestra solo el depósito a transferir", async () => {
+    mockFetch(created);
+    await goToStep3({
+      paypalEnabled: true,
+      paypalConversionRate: 60,
+      transferMethod,
+      depositRequired: true,
+      depositType: "percentage",
+      depositPercentage: 20,
+    });
+    await fillContact();
+
+    fireEvent.click(screen.getByRole("radio", { name: /Transferencia bancaria/ }));
+    expect(screen.getByText("Depósito por transferencia")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Reservar y transferir el depósito"));
+
+    expect(await screen.findByText("Depósito a transferir")).toBeInTheDocument();
+    expect(screen.getByText("Depósito a transferir").nextSibling).toHaveTextContent("RD$200");
+    expect(fetchCalls("/api/payments/paypal")).toHaveLength(0);
+  });
+
+  it("sin transferencia activa no muestra la elección", async () => {
+    await goToStep3({ paypalEnabled: true, paypalConversionRate: 60 });
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.getByText("Confirmar reserva")).toBeInTheDocument();
+  });
+});
+
 async function fillContact() {
   fireEvent.change(screen.getByLabelText("Nombre completo"), { target: { value: "Cliente Test" } });
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: "cliente@example.com" } });

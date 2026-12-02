@@ -121,6 +121,8 @@ export default function BookingFlow({
   const [confirmedAppointment, setConfirmedAppointment] =
     useState<ConfirmedAppointment | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Con PayPal y transferencia activos, el cliente elige cómo paga.
+  const [payWith, setPayWith] = useState<"paypal" | "transfer">("paypal");
   // Horas ocupadas del día elegido (null mientras se consultan).
   const [busy, setBusy] = useState<BusyInterval[] | null>(null);
   const busyRequest = useRef(0);
@@ -450,8 +452,14 @@ export default function BookingFlow({
         transferMethod.account_holder)
   );
 
+  // Hay elección cuando el negocio tiene transferencia y además un cobro por PayPal.
+  const offerPaymentChoice = hasTransferDetails && (paypalEnabled || depositCollectible);
+  const payByTransfer = offerPaymentChoice && payWith === "transfer";
+
   if (confirmed) {
     const servicePrice = Number(selectedService?.price ?? 0);
+    // Si eligió transferir el depósito, se transfiere el depósito; si no, el servicio.
+    const transferDeposit = payByTransfer && depositCollectible;
     return (
       <section
         aria-labelledby="cita-reservada"
@@ -515,8 +523,12 @@ export default function BookingFlow({
               </h3>
               <dl className="mt-4 flex flex-col gap-3 text-base">
                 <div className="flex items-baseline justify-between gap-4">
-                  <dt className="text-muted-foreground">Monto</dt>
-                  <dd className="font-bold tabular">{money(servicePrice)}</dd>
+                  <dt className="text-muted-foreground">
+                    {transferDeposit ? "Depósito a transferir" : "Monto"}
+                  </dt>
+                  <dd className="font-bold tabular">
+                    {money(transferDeposit ? depositAmount : servicePrice)}
+                  </dd>
                 </div>
                 {transferMethod.bank_name && (
                   <div className="flex items-baseline justify-between gap-4">
@@ -934,6 +946,47 @@ export default function BookingFlow({
               <h3 id="resumen-pago" className="text-lg font-bold">
                 {depositCollectible ? "Depósito para garantizar la cita" : "Lo que pagas"}
               </h3>
+              {offerPaymentChoice && (
+                <fieldset className="mt-4">
+                  <legend className="text-sm font-semibold">¿Cómo quieres pagar?</legend>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    {(
+                      [
+                        {
+                          value: "paypal",
+                          title: "PayPal",
+                          hint: depositCollectible ? "Pagas el depósito ahora, en dólares." : "Pagas ahora, en dólares.",
+                        },
+                        {
+                          value: "transfer",
+                          title: "Transferencia bancaria",
+                          hint: "Reservas ahora y te mostramos la cuenta para transferir.",
+                        },
+                      ] as const
+                    ).map((opt) => (
+                      <label
+                        key={opt.value}
+                        className={`flex cursor-pointer gap-3 border-2 p-4 ${
+                          payWith === opt.value ? "border-foreground bg-background" : "border-input"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="pay-with"
+                          value={opt.value}
+                          checked={payWith === opt.value}
+                          onChange={() => setPayWith(opt.value)}
+                          className="mt-1 size-4 accent-[var(--ink)]"
+                        />
+                        <span>
+                          <span className="block font-bold">{opt.title}</span>
+                          <span className="block text-sm text-muted-foreground">{opt.hint}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
               <dl className="mt-4 flex flex-col gap-3 text-base">
                 <div className="flex items-baseline justify-between gap-4">
                   <dt className="text-muted-foreground">Total del servicio</dt>
@@ -948,7 +1001,9 @@ export default function BookingFlow({
                 {depositCollectible && (
                   <>
                     <div className="flex items-baseline justify-between gap-4">
-                      <dt className="font-semibold">Depósito ahora por PayPal</dt>
+                      <dt className="font-semibold">
+                        {payByTransfer ? "Depósito por transferencia" : "Depósito ahora por PayPal"}
+                      </dt>
                       <dd className="font-display text-4xl tabular">
                         <span className="marker">{money(depositAmount)}</span>
                       </dd>
@@ -961,7 +1016,7 @@ export default function BookingFlow({
                     </div>
                   </>
                 )}
-                {(depositCollectible || paypalEnabled) && payNowUsd !== null && (
+                {!payByTransfer && (depositCollectible || paypalEnabled) && payNowUsd !== null && (
                   <div className="flex items-baseline justify-between gap-4">
                     <dt className="text-muted-foreground">
                       {depositCollectible ? "Cobro en PayPal" : "Si pagas con PayPal"}
@@ -970,7 +1025,7 @@ export default function BookingFlow({
                   </div>
                 )}
               </dl>
-              {(depositCollectible || paypalEnabled) && rate > 0 && (
+              {!payByTransfer && (depositCollectible || paypalEnabled) && rate > 0 && (
                 <p className="mt-4 text-sm text-muted-foreground tabular">
                   {paypalRateIsAuto ? (
                     <>
@@ -993,7 +1048,20 @@ export default function BookingFlow({
               )}
 
               <div className="mt-6 flex flex-col gap-2">
-                {depositCollectible ? (
+                {payByTransfer ? (
+                  <Button
+                    size="lg"
+                    className="h-14 w-full text-base"
+                    onClick={handleConfirm}
+                    disabled={loading || !clientName || !clientEmail}
+                  >
+                    {loading
+                      ? "Procesando..."
+                      : depositCollectible
+                        ? "Reservar y transferir el depósito"
+                        : "Reservar y pagar por transferencia"}
+                  </Button>
+                ) : depositCollectible ? (
                   <Button
                     size="lg"
                     className="h-14 w-full text-base"
@@ -1006,19 +1074,22 @@ export default function BookingFlow({
                   </Button>
                 ) : (
                   <>
-                    <Button
-                      size="lg"
-                      className="h-14 w-full text-base"
-                      onClick={handleConfirm}
-                      disabled={loading || !clientName || !clientEmail}
-                    >
-                      {loading ? "Procesando..." : "Confirmar reserva"}
-                    </Button>
+                    {/* Con elección de pago, PayPal elegido muestra solo su botón. */}
+                    {!offerPaymentChoice && (
+                      <Button
+                        size="lg"
+                        className="h-14 w-full text-base"
+                        onClick={handleConfirm}
+                        disabled={loading || !clientName || !clientEmail}
+                      >
+                        {loading ? "Procesando..." : "Confirmar reserva"}
+                      </Button>
+                    )}
                     {paypalEnabled && (
                       <Button
-                        variant="outline"
+                        variant={offerPaymentChoice ? "default" : "outline"}
                         size="lg"
-                        className="h-12 w-full text-base"
+                        className={`${offerPaymentChoice ? "h-14" : "h-12"} w-full text-base`}
                         onClick={handlePaypalPayment}
                         disabled={loading || !clientName || !clientEmail}
                       >

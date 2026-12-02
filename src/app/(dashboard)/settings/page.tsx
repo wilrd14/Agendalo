@@ -7,6 +7,7 @@ import PaymentMethodsManager, {
 } from "@/components/settings/payment-methods-manager";
 import CommunicationSettings from "@/components/communication/communication-settings";
 import { getActiveBusinessPlan, getPayPalEligibility } from "@/lib/plans";
+import { getBancoCentralUsdRate } from "@/lib/divisa";
 
 export default async function SettingsPage() {
   const supabase = await createClient();
@@ -36,9 +37,10 @@ export default async function SettingsPage() {
     .select("*")
     .eq("business_id", business.id);
 
-  const [plan, paypalEligibility] = await Promise.all([
+  const [plan, paypalEligibility, todayRate] = await Promise.all([
     getActiveBusinessPlan(supabase, business.id),
     getPayPalEligibility(supabase, { id: business.id, created_at: business.created_at }),
+    getBancoCentralUsdRate(),
   ]);
 
   return (
@@ -55,6 +57,7 @@ export default async function SettingsPage() {
           initialMethods={(paymentMethods ?? []) as unknown as PaymentMethod[]}
           plan={plan}
           paypalAllowed={paypalEligibility.allowed}
+          todayRate={todayRate}
           initialDeposit={{
             deposit_required: business.deposit_required ?? false,
             deposit_type: (business.deposit_type as "percentage" | "fixed") ?? "percentage",

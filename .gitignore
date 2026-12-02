@@ -54,3 +54,6 @@ next-env.d.ts
 scripts/qa/shots/
 scripts/qa/qa-state.json
 scripts/qa/node_modules/
+
+# scroll-craft workspace (assets/builds pesados)
+/scrollcraft/

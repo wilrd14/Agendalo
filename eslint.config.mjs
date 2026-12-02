@@ -18,6 +18,8 @@ const eslintConfig = defineConfig([
     "coverage/**",
     // Agent worktrees (separate checkouts with their own node_modules)
     ".claude/**",
+    // Engine scrollcraft copiado tal cual (script clásico, no se edita)
+    "src/components/landing/scrollcraft.js",
   ]),
   {
     // Test files commonly use `any` in mocks/assertions.

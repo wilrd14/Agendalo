@@ -74,6 +74,7 @@ export default function BookingFlow({
   transferMethod,
   paypalEnabled,
   paypalConversionRate,
+  paypalRateIsAuto = false,
   depositRequired,
   depositType,
   depositPercentage,
@@ -88,6 +89,8 @@ export default function BookingFlow({
   transferMethod?: TransferMethod;
   paypalEnabled?: boolean;
   paypalConversionRate?: number;
+  /** La tasa viene del Banco Central vía Divisa (el negocio no fijó una). */
+  paypalRateIsAuto?: boolean;
   /** True when the business requires a deposit AND it can be collected online (Pro + PayPal configured). */
   depositRequired?: boolean;
   depositType?: "percentage" | "fixed";
@@ -969,7 +972,18 @@ export default function BookingFlow({
               </dl>
               {(depositCollectible || paypalEnabled) && rate > 0 && (
                 <p className="mt-4 text-sm text-muted-foreground tabular">
-                  PayPal cobra en dólares al cambio del negocio: {money(rate)} por US$1.
+                  {paypalRateIsAuto ? (
+                    <>
+                      PayPal cobra en dólares a la tasa del Banco Central de hoy: {money(rate)} por US$1.
+                      Tasa vía{" "}
+                      <a href="https://divisa.do" target="_blank" rel="noopener noreferrer" className="underline">
+                        Divisa
+                      </a>
+                      .
+                    </>
+                  ) : (
+                    <>PayPal cobra en dólares al cambio del negocio: {money(rate)} por US$1.</>
+                  )}
                 </p>
               )}
               {depositCollectible && (

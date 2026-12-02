@@ -4,6 +4,7 @@ import { ChevronLeft } from "lucide-react";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { getPayPalEligibility, getActiveBusinessPlan, isProPlan } from "@/lib/plans";
 import BookingFlow from "@/components/booking/booking-flow";
+import { resolveConversionRate } from "@/lib/divisa";
 
 export const dynamic = "force-dynamic";
 
@@ -74,6 +75,7 @@ export default async function BookPage({
     | {
         is_enabled: boolean;
         paypal_conversion_rate: number | null;
+        paypal_email: string | null;
       }
     | undefined;
 
@@ -85,9 +87,12 @@ export default async function BookPage({
     created_at: businessData.created_at,
   });
 
+  // Tasa del dueño si la fijó; si no, la del Banco Central del día (Divisa).
+  const paypalRate = paypalMethod?.is_enabled
+    ? await resolveConversionRate(paypalMethod.paypal_conversion_rate)
+    : { rate: 0, auto: null };
   const hasConfiguredPaypal =
-    (paypalMethod?.is_enabled ?? false) &&
-    Number(paypalMethod?.paypal_conversion_rate ?? 0) > 0;
+    (paypalMethod?.is_enabled ?? false) && Boolean(paypalMethod?.paypal_email?.trim()) && paypalRate.rate > 0;
 
   // El depósito para garantizar citas es una función exclusiva del plan Pro
   // (sin prueba gratuita) y requiere PayPal configurado para poder cobrarse
@@ -157,7 +162,8 @@ export default async function BookPage({
         paypalEnabled={
           paypalEligibility.allowed && hasConfiguredPaypal
         }
-        paypalConversionRate={Number(paypalMethod?.paypal_conversion_rate ?? 0)}
+        paypalConversionRate={paypalRate.rate}
+        paypalRateIsAuto={paypalRate.auto !== null}
         depositRequired={depositRequired}
         depositType={(businessData.deposit_type as "percentage" | "fixed") ?? "percentage"}
         depositPercentage={Number(businessData.deposit_percentage ?? 20)}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSupabaseBrowser } from "@/lib/use-supabase-browser";
 import { Button } from "@/components/ui/button";
@@ -23,7 +23,11 @@ export interface PaymentMethod {
   account_number: string | null;
   transfer_notes: string | null;
   paypal_conversion_rate: number | null;
+  /** Correo de la cuenta PayPal del negocio: ahí llegan los cobros. */
+  paypal_email: string | null;
 }
+
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 const types: Array<{
   type: "paypal" | "transfer";
@@ -54,12 +58,50 @@ export interface DepositSettings {
   deposit_fixed_amount: number;
 }
 
+type TodayRate = { rate: number; date: string | null };
+
+const RATE_REFRESH_MS = 15 * 60 * 1000;
+
+/**
+ * Tasa del Banco Central de hoy, refrescada sola: al montar, cada 15 minutos
+ * y al volver a la pestaña. Si una consulta falla se queda la última buena.
+ */
+function useLiveUsdRate(initial: TodayRate | null): TodayRate | null {
+  const [rate, setRate] = useState(initial);
+  useEffect(() => {
+    let alive = true;
+    const refresh = async () => {
+      try {
+        const res = await fetch("/api/rates/usd", { cache: "no-store" });
+        if (!res.ok) return;
+        const next = (await res.json()) as TodayRate;
+        if (alive && Number(next.rate) > 0) setRate({ rate: Number(next.rate), date: next.date ?? null });
+      } catch {
+        // sin red: se queda la última tasa
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    void refresh();
+    const id = window.setInterval(refresh, RATE_REFRESH_MS);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+  return rate;
+}
+
 export default function PaymentMethodsManager({
   businessId,
   businessCurrency,
   initialMethods,
   plan,
   paypalAllowed = plan === "pro",
+  todayRate = null,
   initialDeposit,
 }: {
   businessId: string;
@@ -71,6 +113,8 @@ export default function PaymentMethodsManager({
    * vigente o prueba gratis. Si no, el interruptor aparece bloqueado.
    */
   paypalAllowed?: boolean;
+  /** Tasa del Banco Central de hoy vía Divisa; null si no hubo respuesta. */
+  todayRate?: TodayRate | null;
   initialDeposit: DepositSettings;
 }) {
   const supabase = useSupabaseBrowser();
@@ -96,6 +140,7 @@ export default function PaymentMethodsManager({
           account_number: null,
           transfer_notes: null,
           paypal_conversion_rate: null,
+          paypal_email: null,
         }
       );
     })
@@ -103,6 +148,8 @@ export default function PaymentMethodsManager({
   const [deposit, setDeposit] = useState<DepositSettings>(initialDeposit);
   const [loading, setLoading] = useState(false);
   const [rateError, setRateError] = useState(false);
+  const [emailError, setEmailError] = useState(false);
+  const liveRate = useLiveUsdRate(todayRate);
 
   const getMethod = (type: "paypal" | "transfer") =>
     methods.find((m) => m.type === type);
@@ -116,7 +163,18 @@ export default function PaymentMethodsManager({
   const save = async () => {
     const paypalMethod = methods.find((m) => m.type === "paypal");
     const paypalOn = paypalAllowed && Boolean(paypalMethod?.is_enabled);
-    if (paypalOn && !(Number(paypalMethod?.paypal_conversion_rate) > 0)) {
+    const email = paypalMethod?.paypal_email?.trim() ?? "";
+    if (paypalOn && !EMAIL_RE.test(email)) {
+      setEmailError(true);
+      toast.error("Escribe el correo de tu cuenta PayPal para cobrar en línea.");
+      document.getElementById("pm-paypal-email")?.focus();
+      return;
+    }
+    setEmailError(false);
+    const ownRate = paypalMethod?.paypal_conversion_rate;
+    // Vacío = usar la tasa del día; solo se exige una tasa propia si Divisa no respondió.
+    const rateMissing = ownRate == null ? !liveRate : !(Number(ownRate) > 0);
+    if (paypalOn && rateMissing) {
       setRateError(true);
       toast.error("Indica una tasa de conversión mayor que 0 para activar PayPal.");
       document.getElementById("pm-rate")?.focus();
@@ -138,6 +196,7 @@ export default function PaymentMethodsManager({
             account_number: method.account_number || null,
             transfer_notes: method.transfer_notes || null,
             paypal_conversion_rate: method.paypal_conversion_rate || null,
+            paypal_email: method.paypal_email?.trim() || null,
           },
           { onConflict: "business_id,type" }
         );
@@ -237,13 +296,60 @@ export default function PaymentMethodsManager({
 
       {paypalAllowed && paypal?.is_enabled && (
         <div className="space-y-3 border-t border-border pt-5">
+          <h3 className="font-semibold text-foreground">Tu cuenta PayPal</h3>
+          <p id="pm-paypal-email-hint" className="max-w-[62ch] text-sm text-muted-foreground">
+            Los pagos de tus clientes llegan directo a esta cuenta. Usa el correo
+            con el que entras a PayPal; debe ser una cuenta verificada.
+          </p>
+          <div className="max-w-sm space-y-2">
+            <Label htmlFor="pm-paypal-email">Correo de PayPal</Label>
+            <Input
+              id="pm-paypal-email"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              required
+              aria-describedby={emailError ? "pm-paypal-email-hint pm-paypal-email-error" : "pm-paypal-email-hint"}
+              aria-invalid={emailError || undefined}
+              value={paypal.paypal_email ?? ""}
+              placeholder="tu-negocio@correo.com"
+              onChange={(e) => {
+                setEmailError(false);
+                updateMethod("paypal", { paypal_email: e.target.value || null });
+              }}
+            />
+            {emailError && (
+              <p id="pm-paypal-email-error" className="text-sm text-destructive">
+                Escribe un correo válido de PayPal.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {paypalAllowed && paypal?.is_enabled && (
+        <div className="space-y-3 border-t border-border pt-5">
           <h3 className="font-semibold text-foreground">
             Conversión de moneda para PayPal
           </h3>
           <p id="pm-rate-hint" className="max-w-[62ch] text-sm text-muted-foreground">
             PayPal no admite {businessCurrency}, así que los pagos online se
-            cobran en USD. Indica cuántos {businessCurrency} equivalen a 1 USD
-            para calcular el monto a cobrar.
+            cobran en USD.{" "}
+            {liveRate ? (
+              <>
+                Si dejas la tasa vacía se usa la del Banco Central de hoy:{" "}
+                <span className="font-semibold text-foreground tabular">
+                  RD${liveRate.rate.toFixed(2)} por US$1
+                </span>
+                . Tasa vía{" "}
+                <a href="https://divisa.do" target="_blank" rel="noopener noreferrer" className="underline">
+                  Divisa
+                </a>
+                .
+              </>
+            ) : (
+              <>Indica cuántos {businessCurrency} equivalen a 1 USD para calcular el monto a cobrar.</>
+            )}
           </p>
           <div className="max-w-xs space-y-2">
             <Label htmlFor="pm-rate">Tasa (DOP por USD)</Label>
@@ -253,12 +359,12 @@ export default function PaymentMethodsManager({
               inputMode="decimal"
               min={0.01}
               step="0.01"
-              required
+              required={!liveRate}
               className="tabular"
               aria-describedby={rateError ? "pm-rate-hint pm-rate-error" : "pm-rate-hint"}
               aria-invalid={rateError || undefined}
               value={paypal.paypal_conversion_rate ?? ""}
-              placeholder="Ej: 60"
+              placeholder={liveRate ? `Automática: ${liveRate.rate.toFixed(2)}` : "Ej: 60"}
               onChange={(e) => {
                 setRateError(false);
                 updateMethod("paypal", {

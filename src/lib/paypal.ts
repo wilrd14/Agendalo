@@ -127,6 +127,8 @@ export async function cancelPaypalSubscription(
 
 interface CreatePaypalOrderInput {
   amountUsd: number;
+  /** Correo de la cuenta PayPal del negocio: el pago llega directo a ella. */
+  payeeEmail: string;
   customId: string;
   returnUrl: string;
   cancelUrl: string;
@@ -135,6 +137,7 @@ interface CreatePaypalOrderInput {
 
 export async function createPaypalOrder({
   amountUsd,
+  payeeEmail,
   customId,
   returnUrl,
   cancelUrl,
@@ -152,6 +155,7 @@ export async function createPaypalOrder({
           currency_code: "USD",
           value: amountUsd.toFixed(2),
         },
+        payee: { email_address: payeeEmail },
       },
     ],
     application_context: {

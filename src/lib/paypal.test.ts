@@ -46,6 +46,7 @@ describe("createPaypalOrder", () => {
     const paypal = await freshPaypal();
     const result = await paypal.createPaypalOrder({
       amountUsd: 16.67,
+      payeeEmail: "dueno@barberia.do",
       customId: "sess-1",
       returnUrl: "http://localhost:3000/paypal-return?sessionId=sess-1",
       cancelUrl: "http://localhost:3000/paypal-cancel",
@@ -65,6 +66,8 @@ describe("createPaypalOrder", () => {
       value: "16.67",
     });
     expect(ordersBody.purchase_units[0].reference_id).toBe("sess-1");
+    // el dinero va a la cuenta PayPal del negocio, no a la de Agendalo
+    expect(ordersBody.purchase_units[0].payee).toEqual({ email_address: "dueno@barberia.do" });
   });
 
   it("lanza error descriptivo si PayPal devuelve error", async () => {
@@ -79,6 +82,7 @@ describe("createPaypalOrder", () => {
     await expect(
       paypal.createPaypalOrder({
         amountUsd: 10,
+        payeeEmail: "dueno@barberia.do",
         customId: "x",
         returnUrl: "u",
         cancelUrl: "c",

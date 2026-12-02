@@ -4,6 +4,7 @@ import { createServiceClient } from "@/lib/supabase/server";
 import { createPaypalOrder } from "@/lib/paypal";
 import { getActiveBusinessPlan, isProPlan } from "@/lib/plans";
 import { getClientIp } from "@/lib/rate-limit";
+import { resolveConversionRate } from "@/lib/divisa";
 import { randomUUID } from "crypto";
 import { isBookableEmployee } from "@/lib/booking";
 
@@ -73,7 +74,7 @@ export async function POST(req: NextRequest) {
     // Verify the business has PayPal enabled
     const { data: paypalMethod } = await supabase
       .from("business_payment_methods")
-      .select("is_enabled, paypal_conversion_rate")
+      .select("is_enabled, paypal_conversion_rate, paypal_email")
       .eq("business_id", body.businessId)
       .eq("type", "paypal")
       .maybeSingle();
@@ -85,7 +86,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const conversionRate = Number(paypalMethod.paypal_conversion_rate);
+    // El pago va a la cuenta PayPal del negocio; sin ella no hay a quién cobrarle.
+    const payeeEmail = paypalMethod.paypal_email?.trim();
+    if (!payeeEmail) {
+      return NextResponse.json(
+        { error: "Este negocio aún no registró su cuenta PayPal" },
+        { status: 400 }
+      );
+    }
+
+    // Tasa del dueño si la fijó; si no, la del Banco Central del día (Divisa).
+    const { rate: conversionRate } = await resolveConversionRate(paypalMethod.paypal_conversion_rate);
     if (!conversionRate || conversionRate <= 0) {
       return NextResponse.json(
         { error: "Tipo de cambio no configurado" },
@@ -215,6 +226,7 @@ export async function POST(req: NextRequest) {
     try {
       order = await createPaypalOrder({
         amountUsd,
+        payeeEmail,
         customId: sessionId,
         returnUrl,
         cancelUrl,

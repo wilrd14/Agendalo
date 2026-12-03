@@ -108,7 +108,7 @@ export default function BillingManager({ preferredPlan = null }: { preferredPlan
   const inTrial = subscription?.in_trial === true;
 
   const loadSubscription = useCallback(() => {
-    return fetch("/api/billing/sync", { cache: "no-store" })
+    return fetch("/api/billing/sync", { method: "POST", cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
         setSubscription(data.subscription ?? null);

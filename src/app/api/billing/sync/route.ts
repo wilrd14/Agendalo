@@ -42,7 +42,11 @@ function nextBillingIso(detail: { billing_info?: { next_billing_time?: string } 
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 }
 
-export async function GET() {
+export async function POST(request: Request) {
+  const expectedOrigin = new URL(process.env.NEXT_PUBLIC_SITE_URL || request.url).origin;
+  if (request.headers.get("origin") !== expectedOrigin) {
+    return NextResponse.json({ error: "Origen no autorizado" }, { status: 403 });
+  }
   try {
     const supabase = await createClient();
     const {

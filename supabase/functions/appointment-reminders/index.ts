@@ -58,6 +58,15 @@ async function sendTwilioMessage(opts: {
   }
 }
 
+function equalSecret(expected: string, supplied: string | null): boolean {
+  if (!supplied || supplied.length !== expected.length || expected.length < 32) return false;
+  let different = 0;
+  for (let i = 0; i < expected.length; i++) {
+    different |= expected.charCodeAt(i) ^ supplied.charCodeAt(i);
+  }
+  return different === 0;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -79,8 +88,11 @@ Deno.serve(async (req: Request) => {
     const twilioSmsNumber = Deno.env.get("TWILIO_PHONE_NUMBER") ?? "";
     const twilioReady = Boolean(twilioAccountSid && twilioApiKeySid && twilioApiKeySecret);
 
+    if (req.method !== "POST") {
+      return new Response(null, { status: 405, headers: { Allow: "POST, OPTIONS" } });
+    }
     const auth = req.headers.get("x-cron-secret");
-    if (!cronSecret || auth !== cronSecret) {
+    if (!equalSecret(cronSecret, auth)) {
       return new Response(JSON.stringify({ ok: false, error: "Unauthorized" }), {
         status: 401,
         headers: { ...corsHeaders, "Content-Type": "application/json" },

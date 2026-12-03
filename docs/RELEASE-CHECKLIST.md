@@ -71,3 +71,9 @@
 
 - Basic y Pro volvieron a pasar la autorización y activación, sin cargo inicial. El primer cargo ficticio quedó programado por PayPal para el 18 de diciembre de 2026 a las 6:00 a. m. de Santo Domingo. El seguimiento consultará el historial de transacciones, monto y fecha, sin hacer cargos manuales.
 - La corrección del webhook se verificó con fixtures de renovación: asociación por acuerdo, evento repetido, ciclo de importe cero, cancelación y retraso de consistencia del proveedor. Falta observar el evento real del primer cobro; una prueba controlada no sustituye una entrega real del proveedor.
+
+### Parche de seguridad aprobado para staging local
+
+- No reaplicar la restricción de 0025 si ya existe 0026: esta última reemplazó la tasa manual obligatoria. Comprobar el historial y la restricción vigente antes de migrar.
+- 0006 quedó como no-op para instalaciones futuras. La credencial histórica sigue en el historial de Git: retirar el literal del archivo no la rota. Con autorización de producción, generar una credencial nueva de alta entropía, mantenerla fuera del repositorio, cargarla en Vault y como CRON_SECRET de la Edge Function, y configurar el trabajo con supabase/ops/configure_reminders_cron.sql. La función exige POST y valida la credencial nueva. Verificar solo un trabajo activo, una ejecución y entrega controlada. No usar correo real durante las pruebas sin aprobación.
+- Configurar RATE_LIMIT_TRUSTED_IP_HEADER solo si el proxy seleccionado sobrescribe esa cabecera y el origen no acepta tráfico directo, y RATE_LIMIT_KEY_SECRET con un valor fuerte. Sin esta configuración las rutas protegidas comparten un cupo conservador por ruta; no lanzar así. Confirmar también la configuración de Auth alojado, HSTS en el hosting y una prueba controlada de restauración.

@@ -1,55 +1,35 @@
+import { isIP } from "node:net";
+import { createHmac } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { NextRequest } from "next/server";
 
-/**
- * Best-effort client IP extraction. Works behind Vercel/most proxies
- * (`x-forwarded-for`) and falls back to `x-real-ip`. Never throws.
- */
-export function getClientIp(req: NextRequest | Request): string {
-  const headers = req.headers;
-  const forwardedFor = headers.get("x-forwarded-for");
-  if (forwardedFor) {
-    return forwardedFor.split(",")[0]!.trim();
-  }
-  const realIp = headers.get("x-real-ip");
-  if (realIp) return realIp.trim();
-  return "unknown";
+const approvedHeaders = ["cf-connecting-ip", "x-real-ip", "x-vercel-forwarded-for"];
+
+/** The ingress must replace this header and refuse direct traffic to the application. */
+export function getClientIp(req: Request): string {
+  const name = process.env.RATE_LIMIT_TRUSTED_IP_HEADER?.trim().toLowerCase();
+  const secret = process.env.RATE_LIMIT_KEY_SECRET;
+  if (!name || !approvedHeaders.includes(name) || !secret) return "unknown";
+  const ip = req.headers.get(name)?.trim();
+  if (!ip || !isIP(ip)) return "unknown";
+  return createHmac("sha256", secret).update(ip.toLowerCase()).digest("hex");
 }
 
-/**
- * Simple self-hosted rate limiter for public endpoints that don't have a
- * user session to key off of (email notifications, checkout session
- * creation). Logs the attempt into `rate_limit_log` and counts how many
- * attempts came from the same IP+route in the given window.
- *
- * Intentionally not a distributed/atomic implementation (no external
- * service like Redis) — good enough to blunt basic abuse/spam without
- * adding new infra, per product decision.
- */
+/** Database errors and missing client identities never bypass the route budget. */
 export async function isRateLimited(
   supabase: SupabaseClient,
   route: string,
   clientIp: string,
-  opts: { limit: number; windowMinutes: number }
+  opts: { limit: number; windowMinutes: number },
 ): Promise<boolean> {
-  if (clientIp === "unknown") {
-    // Can't meaningfully rate limit without an IP; don't block legitimate
-    // traffic just because a proxy header is missing.
-    return false;
+  const { data, error } = await supabase.rpc("consume_rate_limit", {
+    p_route: route,
+    p_client_key: clientIp,
+    p_limit: clientIp === "unknown" ? Math.max(opts.limit, 40) : opts.limit,
+    p_window_seconds: opts.windowMinutes * 60,
+  });
+  if (error || typeof data !== "boolean") {
+    console.error("rate_limit_unavailable", error?.code ?? "invalid_response");
+    return true;
   }
-
-  const windowStart = new Date(
-    Date.now() - opts.windowMinutes * 60 * 1000
-  ).toISOString();
-
-  const { count } = await supabase
-    .from("rate_limit_log")
-    .select("id", { count: "exact", head: true })
-    .eq("route", route)
-    .eq("client_ip", clientIp)
-    .gte("created_at", windowStart);
-
-  await supabase.from("rate_limit_log").insert({ route, client_ip: clientIp });
-
-  return (count ?? 0) >= opts.limit;
+  return data;
 }

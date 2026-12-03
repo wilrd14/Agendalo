@@ -3,7 +3,7 @@ import { z } from "zod";
 import { createServiceClient } from "@/lib/supabase/server";
 import { createPaypalOrder } from "@/lib/paypal";
 import { getPayPalEligibility } from "@/lib/plans";
-import { getClientIp } from "@/lib/rate-limit";
+import { getClientIp, isRateLimited } from "@/lib/rate-limit";
 import { resolveConversionRate } from "@/lib/divisa";
 import { randomUUID } from "crypto";
 import { resolveSlotEmployee } from "@/lib/booking";
@@ -53,22 +53,15 @@ export async function POST(req: NextRequest) {
     const supabase = createServiceClient();
     const clientIp = getClientIp(req);
 
-    // A-3: throttle checkout session creation per IP.
-    const windowStart = new Date(
-      Date.now() - RATE_LIMIT_WINDOW_MINUTES * 60 * 1000
-    ).toISOString();
-    if (clientIp !== "unknown") {
-      const { count } = await supabase
-        .from("payment_sessions")
-        .select("id", { count: "exact", head: true })
-        .eq("client_ip", clientIp)
-        .gte("created_at", windowStart);
-      if ((count ?? 0) >= MAX_SESSIONS_PER_IP_WINDOW) {
-        return NextResponse.json(
-          { error: "Demasiados intentos. Intenta de nuevo en unos minutos." },
-          { status: 429 }
-        );
-      }
+    // Share the same budget between full checkout and deposits.
+    if (await isRateLimited(supabase, "paypal-checkout", clientIp, {
+      limit: MAX_SESSIONS_PER_IP_WINDOW,
+      windowMinutes: RATE_LIMIT_WINDOW_MINUTES,
+    })) {
+      return NextResponse.json(
+        { error: "Demasiados intentos. Intenta de nuevo en unos minutos." },
+        { status: 429 },
+      );
     }
 
     // El cobro de citas por PayPal requiere Pro vigente.

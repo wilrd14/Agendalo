@@ -19,10 +19,11 @@ export default async function BookPage({
 }) {
   const { business } = await params;
   const supabase = await createClient();
+  const serviceSupabase = createServiceClient();
 
-  const { data: businessData } = await supabase
+  const { data: businessData } = await serviceSupabase
     .from("businesses")
-    .select("*")
+    .select("id, name, slug, primary_color, currency, timezone, signup_trial_required, deposit_required, deposit_type, deposit_percentage, deposit_fixed_amount")
     .eq("slug", business)
     .single();
 
@@ -32,13 +33,13 @@ export default async function BookPage({
 
   const { data: services } = await supabase
     .from("services")
-    .select("*")
+    .select("id, name, description, duration_minutes, price, currency")
     .eq("business_id", businessData.id)
     .eq("is_active", true);
 
-  const { data: availability } = await supabase
+  const { data: availability } = await serviceSupabase
     .from("availability")
-    .select("*")
+    .select("id, day_of_week, start_time, end_time, employee_id")
     .eq("business_id", businessData.id)
     .eq("is_active", true);
 
@@ -49,13 +50,12 @@ export default async function BookPage({
   // needs this data for exactly one business, so it's fetched here with the
   // service role and passed down as a prop instead of letting the client
   // component query it directly.
-  const serviceSupabase = createServiceClient();
   if (businessData.signup_trial_required && !await hasBusinessBookingAccess(serviceSupabase,businessData.id)) {
     return <PublicNotice title="Reservas no disponibles" description="Este negocio no está recibiendo reservas en línea." actions={[{ href: `/${business}`, label: "Ver negocio" }]} />;
   }
   const { data: paymentMethodsData } = await serviceSupabase
     .from("business_payment_methods")
-    .select("*")
+    .select("type, bank_name, account_holder, account_number, transfer_notes, is_enabled, paypal_email, paypal_conversion_rate")
     .eq("business_id", businessData.id)
     .eq("is_enabled", true);
 
@@ -163,7 +163,12 @@ export default async function BookPage({
         availability={bookingAvailability}
         employees={employees.map(({ id, name, specialty }) => ({ id, name, specialty }))}
         token={businessData.slug}
-        transferMethod={transferMethod}
+        transferMethod={transferMethod ? {
+          bank_name: transferMethod.bank_name,
+          account_holder: transferMethod.account_holder,
+          account_number: transferMethod.account_number,
+          transfer_notes: transferMethod.transfer_notes,
+        } : undefined}
         paypalEnabled={
           paypalEligibility.allowed && hasConfiguredPaypal
         }

@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/supabase/server";
 import { buttonVariants } from "@/components/ui/button";
 import { displayNameSize, formatMoney } from "@/components/booking/money";
 
@@ -11,11 +11,11 @@ export default async function BusinessPage({
   params: Promise<{ business: string }>;
 }) {
   const { business } = await params;
-  const supabase = await createClient();
+  const supabase = createServiceClient();
 
   const { data: businessData } = await supabase
     .from("businesses")
-    .select("*")
+    .select("id, name, slug, description, logo_url, currency")
     .eq("slug", business)
     .single();
 
@@ -25,7 +25,7 @@ export default async function BusinessPage({
 
   const { data: services } = await supabase
     .from("services")
-    .select("*")
+    .select("id, name, description, duration_minutes, price, currency, image_url")
     .eq("business_id", businessData.id)
     .eq("is_active", true);
 

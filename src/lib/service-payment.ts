@@ -3,7 +3,7 @@ import { capturePaypalOrder, getPaypalOrderCapture } from "@/lib/paypal";
 import { getPayPalEligibility } from "@/lib/plans";
 import { isPastSlot } from "@/lib/availability";
 import { nowInTimezone } from "@/lib/business-time";
-import { resolveSlotEmployee, resolveClientIdByEmail, saveClientPhoneIfEmpty } from "@/lib/booking";
+import { resolveSlotEmployee, resolveClientIdByEmail } from "@/lib/booking";
 import { sendBookingEmail } from "@/lib/appointment-emails";
 
 export interface CaptureResult {
@@ -135,7 +135,6 @@ export async function finalizePaypalPayment(
   }
 
   const clientId = slot?.ok ? await resolveClientIdByEmail(supabase, session.client_email, session.client_name) : null;
-  if (clientId) await saveClientPhoneIfEmpty(supabase, clientId, session.client_phone);
   // All booking writes are atomic; only the request that booked sends mail.
   const { data: booking, error: commitError } = await supabase.rpc("complete_paypal_booking", {
     p_session_id: session.id,

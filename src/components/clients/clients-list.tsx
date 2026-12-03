@@ -8,15 +8,7 @@ import { Search } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 
-interface ClientSummary {
-  client_id: string;
-  full_name: string;
-  email: string;
-  appointment_count: number;
-  completed_count: number;
-  last_appointment: string | null;
-  phone: string | null;
-}
+import type { ClientSummary } from "@/lib/booking-contact";
 
 function formatDate(date: string | null) {
   if (!date) return null;
@@ -118,7 +110,7 @@ export default function ClientsList({
               </thead>
               <tbody className="divide-y divide-border">
                 {filtered.map((client) => (
-                  <tr key={client.client_id}>
+                  <tr key={client.contact_id}>
                     <td className="max-w-0 w-[40%] px-4 py-3">
                       <span className="block truncate font-semibold text-foreground">
                         {client.full_name}
@@ -154,7 +146,7 @@ export default function ClientsList({
           {/* Teléfono: lista de dos líneas */}
           <ul className="divide-y divide-border bg-card md:hidden">
             {filtered.map((client) => (
-              <li key={client.client_id} className="px-4 py-3">
+              <li key={client.contact_id} className="px-4 py-3">
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="min-w-0 truncate font-semibold">
                     {client.full_name}

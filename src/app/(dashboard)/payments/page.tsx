@@ -29,7 +29,7 @@ export default async function PaymentsPage() {
     supabase
       .from("payments")
       .select(
-        "id, amount, currency, method, status, paypal_transaction_id, is_deposit, created_at, appointment_id, appointments(start_time, date, services(name), users!appointments_client_id_fkey(full_name))"
+        "id, amount, currency, method, status, paypal_transaction_id, is_deposit, created_at, appointment_id, appointments(start_time, date, services(name), client_contact_name)"
       )
       .eq("business_id", business.id)
       .order("created_at", { ascending: false }),

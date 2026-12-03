@@ -28,7 +28,7 @@ export default async function AppointmentsPage() {
   const { data: appointments } = await supabase
     .from("appointments")
     .select(
-      "id, business_id, service_id, client_id, date, start_time, end_time, status, notes, deposit_amount, deposit_status, cancellation_reason, services(name, price, currency), users!appointments_client_id_fkey(full_name, email, phone), payments(amount, currency, status, is_deposit, method)"
+      "id, business_id, service_id, client_contact_name, client_contact_email, client_contact_phone, date, start_time, end_time, status, notes, deposit_amount, deposit_status, cancellation_reason, services(name, price, currency), payments(amount, currency, status, is_deposit, method)"
     )
     .eq("business_id", business.id)
     .order("date", { ascending: false });

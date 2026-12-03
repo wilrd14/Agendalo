@@ -42,7 +42,7 @@ function makePayment(
             start_time: "09:00:00",
             date: "2026-03-10",
             services: { name: serviceName },
-            users: { full_name: clientName },
+            client_contact_name: clientName,
           },
     ...rest,
   };

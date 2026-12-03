@@ -26,7 +26,7 @@ export default async function CalendarPage() {
   const { data: appointments } = await supabase
     .from("appointments")
     .select(
-      "id, date, start_time, end_time, status, services(name), users!appointments_client_id_fkey(full_name)"
+      "id, date, start_time, end_time, status, services(name), client_contact_name"
     )
     .eq("business_id", business.id)
     .order("start_time", { ascending: true });

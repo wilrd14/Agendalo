@@ -1,3 +1,4 @@
+import { appointmentRecipient } from "@/lib/booking-contact";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
@@ -169,7 +170,7 @@ async function loadAppointment(
   const { data: appt } = await supabase
     .from("appointments")
     .select(
-      "id, business_id, client_id, date, start_time, end_time, cancel_token, services(name, price, currency), businesses(name, phone, currency)"
+      "id, business_id, client_contact_name, client_contact_email, date, start_time, end_time, cancel_token, services(name, price, currency), businesses(name, phone, currency)"
     )
     .eq("id", appointmentId)
     .maybeSingle();
@@ -178,19 +179,11 @@ async function loadAppointment(
   const service = one(appt.services as One<{ name: string; price: number; currency: string | null }>);
   const business = one(appt.businesses as One<{ name: string; phone: string | null; currency: string | null }>);
 
-  const { data: client } = appt.client_id
-    ? await supabase
-        .from("users")
-        .select("email, full_name")
-        .eq("id", appt.client_id)
-        .maybeSingle()
-    : { data: null };
-
   return {
-    to: (client?.email as string | undefined) ?? null,
+    to: appointmentRecipient(appt.client_contact_email),
     businessId: appt.business_id as string,
     data: {
-      clientName: (client?.full_name as string | undefined) || "cliente",
+      clientName: appt.client_contact_name?.trim() || "cliente",
       serviceName: service?.name ?? "Servicio",
       servicePrice: Number(service?.price ?? 0),
       currency: service?.currency || business?.currency || "DOP",

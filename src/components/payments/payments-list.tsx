@@ -29,7 +29,7 @@ export interface PaymentRow {
     start_time: string;
     date: string;
     services: { name: string } | null;
-    users?: { full_name: string | null } | null;
+    client_contact_name: string | null;
   } | null;
 }
 
@@ -74,7 +74,7 @@ function paidDate(p: PaymentRow): string {
 }
 
 function clientName(p: PaymentRow): string | null {
-  return p.appointments?.users?.full_name || null;
+  return p.appointments ? p.appointments.client_contact_name?.trim() || "Cliente" : null;
 }
 
 export default function PaymentsList({

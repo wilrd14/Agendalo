@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { buildBookingEmail, type BookingEmailData } from "./appointment-emails";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { buildBookingEmail, sendBookingEmail, sendCancellationEmail, type BookingEmailData } from "./appointment-emails";
+
+const { mockSendEmail } = vi.hoisted(() => ({ mockSendEmail: vi.fn() }));
+vi.mock("@/lib/resend/send-email", () => ({ sendEmail: mockSendEmail }));
 
 const base: BookingEmailData = {
   clientName: "Ana",
@@ -86,5 +90,63 @@ describe("buildBookingEmail", () => {
       { kind: "pending" }
     );
     expect(html).not.toContain("<script>");
+  });
+});
+
+
+describe("notification recipient scope", () => {
+  function fakeSupabase(appointment: Record<string, unknown>) {
+    const from = vi.fn((table: string) => {
+      if (table !== "appointments" && table !== "business_payment_methods") {
+        throw new Error("Unexpected access to " + table);
+      }
+
+      const query = {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        maybeSingle: vi.fn().mockResolvedValue({
+          data: table === "appointments" ? appointment : null,
+          error: null,
+        }),
+      };
+      return query;
+    });
+
+    return { from } as unknown as SupabaseClient;
+  }
+
+  const appointment = {
+    business_id: "business-1",
+    client_id: "legacy-profile-id",
+    client_contact_name: "Persona de esta cita",
+    client_contact_email: " booking@example.com ",
+    users: { email: "global@example.com", full_name: "Perfil global" },
+    date: "2026-12-03",
+    start_time: "11:00:00",
+    end_time: "12:00:00",
+  };
+
+  beforeEach(() => {
+    mockSendEmail.mockReset().mockResolvedValue({ ok: true });
+  });
+
+  it("sends booking and cancellation email to the saved booking email only", async () => {
+    const supabase = fakeSupabase(appointment);
+    expect(await sendBookingEmail(supabase, "a1", { kind: "pending" })).toBe(true);
+    expect(await sendCancellationEmail(supabase, "a1", "Reagenda con el negocio")).toBe(true);
+    expect(mockSendEmail).toHaveBeenCalledTimes(2);
+    for (const [email] of mockSendEmail.mock.calls) {
+      expect(email.to).toBe("booking@example.com");
+      expect(email.html).not.toContain("Perfil global");
+    }
+    expect(supabase.from).not.toHaveBeenCalledWith("users");
+  });
+
+  it("does not send a notification for a legacy row without a recipient snapshot", async () => {
+    const supabase = fakeSupabase({ ...appointment, client_contact_name: null, client_contact_email: null });
+    expect(await sendBookingEmail(supabase, "a1", { kind: "pending" })).toBe(false);
+    expect(await sendCancellationEmail(supabase, "a1")).toBe(false);
+    expect(mockSendEmail).not.toHaveBeenCalled();
+    expect(supabase.from).not.toHaveBeenCalledWith("users");
   });
 });

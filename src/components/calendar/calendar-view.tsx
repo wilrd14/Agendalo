@@ -20,7 +20,7 @@ interface Appointment {
   end_time: string;
   status: string;
   services: { name: string } | null;
-  users: { full_name: string } | null;
+  client_contact_name: string | null;
 }
 
 /** Forma del bloque de cita: el estado se lee por el marco, no por el color. */
@@ -189,7 +189,7 @@ export default function CalendarView({
                           {appt.services?.name ?? "Servicio"}
                         </p>
                         <p className="truncate text-xs text-muted-foreground">
-                          {appt.users?.full_name ?? "Cliente"}
+                          {appt.client_contact_name?.trim() || "Cliente"}
                         </p>
                         <p className="mt-1 hidden text-xs text-muted-foreground lg:block">
                           {isAppointmentStatus(appt.status)

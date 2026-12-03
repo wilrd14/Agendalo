@@ -100,19 +100,18 @@ describe("PaymentMethodsManager", () => {
     expect(screen.getByRole("switch", { name: "Requerir depósito" })).toHaveAttribute("aria-disabled", "true");
   });
 
-  it("en prueba gratis (paypalAllowed) PayPal no está bloqueado", () => {
+  it("en prueba gratis sin Pro PayPal está bloqueado", () => {
     render(
       <PaymentMethodsManager
         businessId={businessId}
         businessCurrency="DOP"
         initialMethods={[]}
         plan={null}
-        paypalAllowed
         initialDeposit={defaultDeposit}
       />
     );
 
-    expect(screen.getByRole("switch", { name: "PayPal (online)" })).not.toBeDisabled();
+    expect(screen.getByRole("switch", { name: "PayPal (online)" })).toBeDisabled();
   });
 
   it("no deja activar PayPal sin el correo de la cuenta del negocio", async () => {
@@ -214,7 +213,7 @@ describe("PaymentMethodsManager", () => {
     }
   });
 
-  it("en Basic guarda PayPal desactivado aunque la fila lo tuviera activo", async () => {
+  it("en Basic no modifica el PayPal guardado para un futuro Pro", async () => {
     mockUpsert.mockResolvedValue({ error: null });
     render(
       <PaymentMethodsManager
@@ -242,13 +241,12 @@ describe("PaymentMethodsManager", () => {
     fireEvent.click(screen.getByText("Guardar métodos de pago"));
 
     await waitFor(() => {
-      expect(mockUpsert).toHaveBeenCalledTimes(2);
+      expect(mockUpsert).toHaveBeenCalledTimes(1);
     });
-    const paypalRow = mockUpsert.mock.calls.find((c) => c[0]!.type === "paypal");
-    expect(paypalRow?.[0]!.is_enabled).toBe(false);
+    expect(mockUpsert.mock.calls[0][0]).toMatchObject({ type: "transfer" });
   });
 
-  it("guarda los métodos llamando a upsert para cada tipo", async () => {
+  it("guarda transferencia con un único upsert en Basic", async () => {
     mockUpsert.mockResolvedValue({ error: null });
 
     render(
@@ -264,7 +262,7 @@ describe("PaymentMethodsManager", () => {
     fireEvent.click(screen.getByText("Guardar métodos de pago"));
 
     await waitFor(() => {
-      expect(mockUpsert).toHaveBeenCalledTimes(2);
+      expect(mockUpsert).toHaveBeenCalledTimes(1);
     });
     expect(toast.success).toHaveBeenCalledWith("Métodos de pago guardados");
   });

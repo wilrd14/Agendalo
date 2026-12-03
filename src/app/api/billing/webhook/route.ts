@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
 import { verifyPaypalWebhookSignature } from "@/lib/paypal";
+import { finalizePaypalPayment } from "@/lib/service-payment";
 import {
   cancelSupersededSubscriptions,
   expireOtherPendingSubscriptions,
@@ -14,6 +15,7 @@ interface PayPalWebhookPayload {
     id: string;
     status?: string;
     amount?: { total: string; currency: string };
+    supplementary_data?: { related_ids?: { order_id?: string } };
   };
 }
 
@@ -61,6 +63,25 @@ export async function POST(req: NextRequest) {
 
     const supabase = createServiceClient();
 
+    if (eventType === "PAYMENT.CAPTURE.COMPLETED") {
+      const captureId = resource.id;
+      const orderId = resource.supplementary_data?.related_ids?.order_id;
+      if (typeof orderId !== "string" || !orderId || typeof captureId !== "string" || !captureId) {
+        return NextResponse.json({ error: "Missing checkout identifiers" }, { status: 400 });
+      }
+      const { data: session, error } = await supabase.from("payment_sessions")
+        .select("id").eq("paypal_order_id", orderId).maybeSingle();
+      if (error) throw error;
+      if (!session) return NextResponse.json({ received: true });
+
+      const result = await finalizePaypalPayment(session.id, orderId, captureId);
+      if (!result.success && !result.paidWithoutBooking) {
+        console.error("PayPal checkout webhook not reconciled", { orderId, captureId, error: result.error });
+        return NextResponse.json({ error: "Checkout not reconciled" }, { status: 503 });
+      }
+      return NextResponse.json({ received: true });
+    }
+
     // Find the subscription by paypal_subscription_id
     const { data: sub } = await supabase
       .from("subscriptions")
@@ -74,6 +95,8 @@ export async function POST(req: NextRequest) {
 
     switch (eventType) {
       case "BILLING.SUBSCRIPTION.ACTIVATED":
+        // Initial trial activation also verifies and persists the first charge date.
+        if (sub.signup_trial && !sub.trial_ends_at) break;
         await supabase
           .from("subscriptions")
           .update({ status: "active" })
@@ -120,6 +143,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ received: true });
   } catch (err) {
     console.error("PayPal webhook processing error:", err);
-    return NextResponse.json({ received: true, error: "processing error" });
+    return NextResponse.json({ error: "Webhook processing error" }, { status: 503 });
   }
 }

@@ -100,7 +100,6 @@ export default function PaymentMethodsManager({
   businessCurrency,
   initialMethods,
   plan,
-  paypalAllowed = plan === "pro",
   todayRate = null,
   initialDeposit,
 }: {
@@ -108,11 +107,7 @@ export default function PaymentMethodsManager({
   businessCurrency: string;
   initialMethods: PaymentMethod[];
   plan: BusinessPlan;
-  /**
-   * Si el negocio puede cobrar con PayPal (getPayPalEligibility): plan Pro
-   * vigente o prueba gratis. Si no, el interruptor aparece bloqueado.
-   */
-  paypalAllowed?: boolean;
+
   /** Tasa del Banco Central de hoy vía Divisa; null si no hubo respuesta. */
   todayRate?: TodayRate | null;
   initialDeposit: DepositSettings;
@@ -162,7 +157,7 @@ export default function PaymentMethodsManager({
 
   const save = async () => {
     const paypalMethod = methods.find((m) => m.type === "paypal");
-    const paypalOn = paypalAllowed && Boolean(paypalMethod?.is_enabled);
+    const paypalOn = isPro && Boolean(paypalMethod?.is_enabled);
     const email = paypalMethod?.paypal_email?.trim() ?? "";
     if (paypalOn && !EMAIL_RE.test(email)) {
       setEmailError(true);
@@ -185,6 +180,8 @@ export default function PaymentMethodsManager({
     setLoading(true);
     try {
       for (const method of methods) {
+        // No borres la configuración guardada para cuando se active Pro.
+        if (method.type === "paypal" && !isPro) continue;
         const { error } = await supabase.from("business_payment_methods").upsert(
           {
             business_id: businessId,
@@ -245,7 +242,7 @@ export default function PaymentMethodsManager({
       <ul className="-my-1 divide-y divide-border">
         {types.map(({ type, title, description, icon }) => {
           const method = getMethod(type);
-          const locked = type === "paypal" && !paypalAllowed;
+          const locked = type === "paypal" && !isPro;
           const enabled = !locked && (method?.is_enabled ?? false);
           return (
             <li key={type} className="flex items-start justify-between gap-4 py-4 first:pt-1">
@@ -294,7 +291,7 @@ export default function PaymentMethodsManager({
         })}
       </ul>
 
-      {paypalAllowed && paypal?.is_enabled && (
+      {isPro && paypal?.is_enabled && (
         <div className="space-y-3 border-t border-border pt-5">
           <h3 className="font-semibold text-foreground">Tu cuenta PayPal</h3>
           <p id="pm-paypal-email-hint" className="max-w-[62ch] text-sm text-muted-foreground">
@@ -327,7 +324,7 @@ export default function PaymentMethodsManager({
         </div>
       )}
 
-      {paypalAllowed && paypal?.is_enabled && (
+      {isPro && paypal?.is_enabled && (
         <div className="space-y-3 border-t border-border pt-5">
           <h3 className="font-semibold text-foreground">
             Conversión de moneda para PayPal

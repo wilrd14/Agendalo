@@ -18,12 +18,16 @@ export interface SubscriptionRecord {
   current_period_start?: string | null;
   current_period_end: string | null;
   created_at?: string | null;
+  requires_server_activation?: boolean;
+  signup_trial?: boolean;
+  trial_ends_at?: string | null;
 }
 
 interface SubscriptionRow {
   id: string;
   paypal_subscription_id: string | null;
   current_period_end?: string | null;
+  trial_ends_at?: string | null;
 }
 
 function toTime(value: string | null | undefined): number | null {
@@ -125,8 +129,9 @@ export async function cancelSubscriptionRow(
       ? await paypalPeriodEnd(sub.paypal_subscription_id)
       : null;
     const stored = toTime(sub.current_period_end);
+    const trialEnd = toTime(sub.trial_ends_at);
     periodEnd =
-      fromPaypal ??
+      (trialEnd !== null && trialEnd > Date.now() ? new Date(trialEnd).toISOString() : fromPaypal) ??
       (stored !== null && stored > Date.now() ? new Date(stored).toISOString() : nowIso);
   }
 
@@ -152,6 +157,28 @@ export async function cancelSubscriptionRow(
     .update({ status: "cancelled", current_period_end: periodEnd })
     .eq("id", sub.id);
   return true;
+}
+
+/**
+ * New checkouts use PayPal CONTINUE and need a server-side activation.
+ * The caller must hold the account lease so activation cannot race deletion.
+ * Never infer this protection for old subscriptions from the local status.
+ */
+export async function prepareSubscriptionForAccountClosure(
+  supabase: SupabaseClient,
+  sub: SubscriptionRow & { status?: string | null; requires_server_activation?: boolean }
+): Promise<boolean> {
+  if (!sub.paypal_subscription_id) return true;
+  if (
+    sub.requires_server_activation === true &&
+    (sub.status === "approval_pending" || sub.status === "expired")
+  ) {
+    const detail = await getPaypalSubscription(sub.paypal_subscription_id).catch(() => null);
+    if (!detail) return false;
+    if (["APPROVAL_PENDING", "APPROVED", "CANCELLED", "EXPIRED"].includes(detail.status)) return true;
+    if (detail.status !== "ACTIVE" && detail.status !== "SUSPENDED") return false;
+  }
+  return cancelSubscriptionRow(supabase, sub, "El titular cerró su cuenta en Agendalo");
 }
 
 /**
@@ -194,11 +221,7 @@ export async function expireOtherPendingSubscriptions(
     .neq("id", keepId);
 }
 
-/**
- * Marca como caducada una suscripción pendiente de aprobación. En PayPal una
- * suscripción en APPROVAL_PENDING no cobra y caduca sola, así que no se
- * cancela allí.
- */
+/** Expires the local checkout only; this does not revoke an old PayPal link. */
 export async function expirePendingSubscription(
   supabase: SupabaseClient,
   id: string

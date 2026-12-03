@@ -19,6 +19,7 @@ import {
   isSubscriptionInForce,
   pickCurrentSubscription,
   pickPendingSubscription,
+  prepareSubscriptionForAccountClosure,
   type SubscriptionRecord,
 } from "./subscriptions";
 
@@ -296,5 +297,43 @@ describe("expireOtherPendingSubscriptions", () => {
         ],
       },
     ]);
+  });
+});
+
+describe("prepareSubscriptionForAccountClosure", () => {
+  const pending = row({
+    status: "approval_pending", paypal_subscription_id: "I-QA",
+    requires_server_activation: true,
+  });
+
+  it.each(["APPROVAL_PENDING", "APPROVED"])(
+    "permite cerrar sin cancelar un checkout con activación manual aún %s",
+    async (state) => {
+      const { client } = fakeSupabase();
+      mockGet.mockResolvedValue({ status: state });
+      expect(await prepareSubscriptionForAccountClosure(client, pending)).toBe(true);
+      expect(mockCancel).not.toHaveBeenCalled();
+    }
+  );
+
+  it("cancela una suscripción activa aunque la fila local todavía diga pendiente", async () => {
+    const { client } = fakeSupabase();
+    mockGet.mockResolvedValue({ status: "ACTIVE" });
+    mockCancel.mockResolvedValue(undefined);
+    expect(await prepareSubscriptionForAccountClosure(client, pending)).toBe(true);
+    expect(mockCancel).toHaveBeenCalledWith("I-QA", expect.any(String));
+  });
+
+  it("no omite un checkout legado de activación automática ni un estado inaccesible", async () => {
+    const { client } = fakeSupabase();
+    mockGet.mockResolvedValue({ status: "APPROVAL_PENDING" });
+    mockCancel.mockRejectedValue(new Error("PayPal 404"));
+    expect(await prepareSubscriptionForAccountClosure(client, {
+      ...pending, requires_server_activation: false,
+    })).toBe(false);
+    mockCancel.mockClear();
+    mockGet.mockRejectedValue(new Error("unavailable"));
+    expect(await prepareSubscriptionForAccountClosure(client, pending)).toBe(false);
+    expect(mockCancel).not.toHaveBeenCalled();
   });
 });

@@ -25,6 +25,8 @@ interface Subscription {
   paypal_subscription_id: string | null;
   current_period_start: string | null;
   current_period_end: string | null;
+  trial_ends_at?: string | null;
+  in_trial?: boolean;
 }
 
 /** Cambio de plan iniciado pero sin aprobar en PayPal. */
@@ -32,6 +34,8 @@ interface PendingChange {
   id: string;
   plan: Plan | null;
   created_at: string | null;
+  ready_to_activate?: boolean;
+  signup_trial?: boolean;
 }
 
 const planName = (plan: Plan | null | undefined) => (plan === "pro" ? "Pro" : "Basic");
@@ -91,7 +95,7 @@ const statusLabel: Record<string, { label: string; dot: string; text: string }> 
   expired: { label: "Expirada", dot: "bg-muted-foreground/50", text: "text-muted-foreground" },
 };
 
-export default function BillingManager() {
+export default function BillingManager({ preferredPlan = null }: { preferredPlan?: Plan | null }) {
   const searchParams = useSearchParams();
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [starting, setStarting] = useState<Plan | null>(null);
@@ -99,6 +103,9 @@ export default function BillingManager() {
   const [cancelling, setCancelling] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  const [activating, setActivating] = useState(false);
+  const trialEnd = subscription?.trial_ends_at ?? null;
+  const inTrial = subscription?.in_trial === true;
 
   const loadSubscription = useCallback(() => {
     return fetch("/api/billing/sync", { cache: "no-store" })
@@ -114,7 +121,7 @@ export default function BillingManager() {
   useEffect(() => {
     const subscriptionId = searchParams.get("subscription_id");
     if (searchParams.get("success") && subscriptionId) {
-      toast.success("Suscripción activada correctamente");
+      toast.info("Si PayPal aprobó tu solicitud, confirma la activación en Facturación.");
       window.history.replaceState({}, "", "/billing");
     } else if (searchParams.get("canceled")) {
       toast.info("Se canceló el proceso de suscripción");
@@ -122,6 +129,26 @@ export default function BillingManager() {
     }
     loadSubscription();
   }, [searchParams, loadSubscription]);
+
+  const activateSubscription = async (subscriptionId: string) => {
+    setActivating(true);
+    try {
+      const res = await fetch("/api/billing/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscriptionId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "No se pudo verificar la activación.");
+      await loadSubscription();
+      if (data.active) toast.success("Suscripción activada correctamente");
+      else toast.info("PayPal aún está confirmando la activación.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "No se pudo verificar la activación.");
+    } finally {
+      setActivating(false);
+    }
+  };
 
   const startSubscription = async (plan: Plan) => {
     setStarting(plan);
@@ -163,7 +190,7 @@ export default function BillingManager() {
       await loadSubscription();
       setConfirmOpen(false);
       toast.success("Suscripción cancelada", {
-        description: "Conservas tu plan hasta el fin del periodo pagado.",
+        description: inTrial ? "Conservas tu prueba hasta su fecha de fin. No se hará el primer cobro." : "Conservas tu plan hasta el fin del periodo pagado.",
         duration: 8000,
       });
     } catch (err) {
@@ -252,6 +279,17 @@ export default function BillingManager() {
         </section>
       )}
 
+      {inTrial && trialEnd && (
+        <section className="border-l-4 border-primary bg-tone-1 px-4 py-4" aria-label="Prueba gratuita">
+          <p className="font-semibold">Prueba gratuita hasta el {longDate(trialEnd)}</p>
+          <p className="text-sm text-muted-foreground">
+            {subscription?.status === "cancelled"
+              ? "Renovación cancelada. Conservarás el acceso hasta el fin de la prueba, sin cargo."
+              : `Primer cobro: ${new Intl.DateTimeFormat("es-DO", { dateStyle: "long", timeStyle: "short", timeZone: "America/Santo_Domingo" }).format(new Date(trialEnd))} (hora de Santo Domingo). Puedes cancelar antes desde aquí.`}
+          </p>
+        </section>
+      )}
+
       {/* Cambio de plan iniciado y no aprobado en PayPal */}
       {pending?.plan && (
         <section
@@ -262,37 +300,43 @@ export default function BillingManager() {
             <Clock aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
             <div className="space-y-1">
               <h2 id="pending-change-title" className="font-semibold text-foreground">
-                {hasPlan
-                  ? `Cambio a ${planName(pending.plan)} pendiente de aprobación`
-                  : `Plan ${planName(pending.plan)} pendiente de aprobación`}
+                {pending.ready_to_activate
+                  ? `Plan ${planName(pending.plan)} listo para activar`
+                  : hasPlan
+                    ? `Cambio a ${planName(pending.plan)} pendiente de aprobación`
+                    : `Plan ${planName(pending.plan)} pendiente de aprobación`}
               </h2>
               <p className="text-sm text-muted-foreground">
-                {hasPlan
-                  ? `No se completó la aprobación en PayPal. Sigues con ${planName(activePlan)} y el cambio no se cobra hasta que lo apruebes.`
-                  : "No se completó la aprobación en PayPal. No se te ha cobrado nada."}{" "}
+                {pending.ready_to_activate
+                  ? pending.signup_trial
+                    ? "PayPal aprobó tu solicitud. Inicia la prueba sin cargo hoy y cancela antes del primer cobro si no quieres continuar."
+                    : "PayPal aprobó tu solicitud. Confirma la activación para iniciar el cobro del plan."
+                  : "Tu solicitud todavía no está activada."}{" "}
                 Caduca a las 24 horas.
               </p>
             </div>
           </div>
           <div className="flex shrink-0 flex-wrap gap-2">
             <Button
-              onClick={() => pending.plan && startSubscription(pending.plan)}
-              disabled={starting !== null || discarding}
+              onClick={() => pending.ready_to_activate
+                ? activateSubscription(pending.id)
+                : pending.plan && startSubscription(pending.plan)}
+              disabled={starting !== null || discarding || activating}
             >
-              {starting === pending.plan ? (
+              {starting === pending.plan || activating ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <CreditCard className="h-4 w-4" />
               )}
-              Retomar en PayPal
+              {pending.ready_to_activate ? (pending.signup_trial ? "Iniciar prueba gratuita" : "Activar y empezar a pagar") : "Retomar en PayPal"}
             </Button>
-            <Button
+            {!pending.signup_trial && <Button
               variant="outline"
               onClick={discardPending}
-              disabled={starting !== null || discarding}
+              disabled={starting !== null || discarding || activating}
             >
               {discarding ? "Descartando..." : "Descartar"}
-            </Button>
+            </Button>}
           </div>
         </section>
       )}
@@ -314,6 +358,9 @@ export default function BillingManager() {
                 }`}
               >
                 <div className="flex items-baseline justify-between gap-3">
+                  {!hasPlan && preferredPlan === plan.id && (
+                    <p className="mb-2 text-xs font-semibold text-primary">Elegido durante el registro</p>
+                  )}
                   <h3 id={`plan-${plan.id}-name`} className="text-xl font-bold">
                     {plan.name}
                   </h3>

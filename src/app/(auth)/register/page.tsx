@@ -47,10 +47,11 @@ export default function RegisterPage() {
       return;
     }
 
-    const { error } = await supabase.auth.signUp({
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
+        emailRedirectTo: new URL("/auth/confirm", window.location.origin).href,
         data: {
           full_name: fullName,
         },
@@ -63,6 +64,11 @@ export default function RegisterPage() {
       return;
     }
 
+    if (data.session && data.user?.email_confirmed_at) {
+      router.replace("/onboarding");
+      router.refresh();
+      return;
+    }
     setSuccess(true);
     setLoading(false);
   };
@@ -76,7 +82,7 @@ export default function RegisterPage() {
             Hemos enviado un email de confirmación a <strong className="break-all">{email}</strong>.
           </AuthNotice>
           <p className="text-[15px] text-muted-foreground">
-            Abre el enlace del correo para confirmar tu cuenta. Luego entra y configura tu negocio.
+            Abre el enlace para verificar tu cuenta, elegir un plan y configurar tu negocio.
           </p>
           <Button onClick={() => router.push("/login")} size="lg" className="w-full">
             Ir a iniciar sesión

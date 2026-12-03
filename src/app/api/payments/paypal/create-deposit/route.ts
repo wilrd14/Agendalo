@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createServiceClient } from "@/lib/supabase/server";
 import { createPaypalOrder } from "@/lib/paypal";
-import { getActiveBusinessPlan, isProPlan } from "@/lib/plans";
+import { getPayPalEligibility } from "@/lib/plans";
 import { getClientIp } from "@/lib/rate-limit";
 import { resolveConversionRate } from "@/lib/divisa";
 import { randomUUID } from "crypto";
@@ -71,6 +71,15 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // El cobro de citas por PayPal requiere Pro vigente.
+    const { allowed } = await getPayPalEligibility(supabase, body.businessId);
+    if (!allowed) {
+      return NextResponse.json(
+        { error: "El pago online por PayPal requiere un plan Pro vigente." },
+        { status: 403 }
+      );
+    }
+
     // Verify the business has PayPal enabled
     const { data: paypalMethod } = await supabase
       .from("business_payment_methods")
@@ -101,21 +110,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "Tipo de cambio no configurado" },
         { status: 400 }
-      );
-    }
-
-    // El depósito para garantizar citas es una función exclusiva del plan
-    // Pro, sin prueba gratuita (a diferencia del cobro completo por
-    // servicio): es una feature de venta del plan, no un beneficio del
-    // trial de PayPal.
-    const plan = await getActiveBusinessPlan(supabase, body.businessId);
-    if (!isProPlan(plan)) {
-      return NextResponse.json(
-        {
-          error:
-            "El depósito para garantizar citas es una función del plan Pro. Mejora tu plan para activarlo.",
-        },
-        { status: 403 }
       );
     }
 

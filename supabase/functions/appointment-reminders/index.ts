@@ -1,5 +1,6 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { Resend } from "npm:resend@3";
+import { sendTrialReminders } from "./trial-reminders.ts";
 
 export const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -90,6 +91,10 @@ Deno.serve(async (req: Request) => {
     const resend = new Resend(resendApiKey);
 
     const now = new Date();
+    const trialReminders = await sendTrialReminders(supabase, { from: emailFrom, siteUrl, apiKey: resendApiKey, now }).catch((error) => {
+      console.error("trial_reminders_unavailable", error?.code ?? "unknown");
+      return { sent: 0, failed: 1 };
+    });
     const tomorrow = new Date(now);
     tomorrow.setDate(tomorrow.getDate() + 1);
     const dateStr = tomorrow.toISOString().split("T")[0];
@@ -243,6 +248,7 @@ Deno.serve(async (req: Request) => {
         sentSms,
         skipped,
         failed,
+        trialReminders,
         twilioReady,
         errors,
       }),

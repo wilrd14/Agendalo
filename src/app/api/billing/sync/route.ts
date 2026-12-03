@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { getPaypalSubscription } from "@/lib/paypal";
+import { signupTrialEnd } from "@/lib/signup-trial";
 import {
   cancelSupersededSubscriptions,
   expireOtherPendingSubscriptions,
@@ -15,7 +16,7 @@ import {
 const PAYPAL_STATUS_TO_DB: Record<string, string> = {
   ACTIVE: "active",
   APPROVAL_PENDING: "approval_pending",
-  APPROVED: "active",
+  APPROVED: "approval_pending",
   SUSPENDED: "past_due",
   CANCELLED: "cancelled",
   EXPIRED: "expired",
@@ -73,9 +74,11 @@ export async function GET() {
     //    caducan. En PayPal una APPROVAL_PENDING no cobra, no hace falta
     //    cancelarla allí.
     let pending = pickPendingSubscription(rows, now);
+    let readyToActivate = false;
     for (const row of rows) {
       if (
         row.status === "approval_pending" &&
+        row.requires_server_activation !== true &&
         row.id !== pending?.id &&
         (isPendingStale(row, now) || pending)
       ) {
@@ -89,12 +92,16 @@ export async function GET() {
       try {
         const detail = await getPaypalSubscription(pending.paypal_subscription_id);
         const mapped = PAYPAL_STATUS_TO_DB[detail.status];
-        if (mapped === "active") {
+        const trialEnd = pending.signup_trial ? signupTrialEnd(detail) : null;
+        readyToActivate = pending.requires_server_activation === true &&
+          (detail.status === "APPROVED" || (pending.signup_trial === true && detail.status === "ACTIVE" && !trialEnd));
+        if (mapped === "active" && (!pending.signup_trial || trialEnd)) {
           await service
             .from("subscriptions")
             .update({
               status: "active",
-              current_period_end: nextBillingIso(detail) ?? pending.current_period_end,
+              ...(trialEnd ? { trial_ends_at: trialEnd } : {}),
+              current_period_end: trialEnd ?? nextBillingIso(detail) ?? pending.current_period_end,
             })
             .eq("id", pending.id);
           await cancelSupersededSubscriptions(service, business.id, pending.id);
@@ -121,7 +128,8 @@ export async function GET() {
         const newStatus = PAYPAL_STATUS_TO_DB[detail.status] ?? currentStatus;
         // Una cancelada conserva el fin de periodo guardado al cancelar:
         // PayPal ya no informa la próxima facturación.
-        const next = newStatus === "cancelled" ? null : nextBillingIso(detail);
+        const trialEnd = current.trial_ends_at && Date.parse(current.trial_ends_at) > now ? current.trial_ends_at : null;
+        const next = newStatus === "cancelled" ? null : trialEnd ?? nextBillingIso(detail);
         const newPeriodEnd = next ?? currentPeriodEnd;
 
         if (newStatus !== currentStatus || newPeriodEnd !== currentPeriodEnd) {
@@ -164,10 +172,12 @@ export async function GET() {
             paypal_subscription_id: current.paypal_subscription_id,
             current_period_start: current.current_period_start ?? null,
             current_period_end: currentPeriodEnd,
+            trial_ends_at: current.trial_ends_at ?? null,
+            in_trial: Boolean(current.trial_ends_at && Date.parse(current.trial_ends_at) > now),
           }
         : null,
       pending: pending
-        ? { id: pending.id, plan: pending.plan, created_at: pending.created_at ?? null }
+        ? { id: pending.id, plan: pending.plan, created_at: pending.created_at ?? null, ready_to_activate: readyToActivate, signup_trial: pending.signup_trial === true }
         : null,
       business: { name: business.name },
     });

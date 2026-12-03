@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { acquireAccountOperation, releaseAccountOperation } from "@/lib/account-operation";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 
 /**
@@ -27,16 +28,23 @@ export async function POST() {
       return NextResponse.json({ error: "Negocio no encontrado" }, { status: 400 });
     }
 
-    // Service role: el cliente con RLS no tiene UPDATE sobre `subscriptions`.
-    const { error } = await createServiceClient()
-      .from("subscriptions")
-      .update({ status: "expired" })
-      .eq("business_id", business.id)
-      .eq("status", "approval_pending");
+    const service = createServiceClient();
+    const lease = await acquireAccountOperation(service, user.id);
+    if (!lease) return NextResponse.json({ error: "Hay otra operación de cuenta en curso." }, { status: 409 });
+    try {
+      // Service role: el cliente con RLS no tiene UPDATE sobre `subscriptions`.
+      const { error } = await service
+        .from("subscriptions")
+        .update({ status: "expired" })
+        .eq("business_id", business.id)
+        .eq("status", "approval_pending").eq("signup_trial",false);
 
-    if (error) throw new Error(error.message);
+      if (error) throw new Error(error.message);
 
-    return NextResponse.json({ ok: true });
+      return NextResponse.json({ ok: true });
+    } finally {
+      try { await releaseAccountOperation(service, user.id, lease); } catch { /* lease expires */ }
+    }
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Error al descartar el cambio de plan";

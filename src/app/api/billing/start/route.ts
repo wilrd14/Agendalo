@@ -5,6 +5,9 @@ import {
   PAYPAL_PLANS,
 } from "@/lib/paypal";
 import { BILLABLE_STATUSES } from "@/lib/subscriptions";
+import { acquireAccountOperation, releaseAccountOperation } from "@/lib/account-operation";
+
+export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   try {
@@ -45,61 +48,80 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Ya cobra ese mismo plan: no se abre otra suscripción (cobro doble).
-    const { data: billing } = await supabase
-      .from("subscriptions")
-      .select("id")
-      .eq("business_id", business.id)
-      .eq("plan", plan)
-      .in("status", [...BILLABLE_STATUSES])
-      .limit(1);
-    if (billing && billing.length > 0) {
-      return NextResponse.json(
-        { error: `Ya tienes el plan ${plan === "pro" ? "Pro" : "Basic"}` },
-        { status: 400 }
-      );
-    }
-
-    const customId = `${business.id}:${user.id}`;
-
-    const subscription = await createPaypalSubscription(planId, customId);
-
-    if (subscription.status !== "APPROVAL_PENDING" && !subscription.approveUrl) {
-      return NextResponse.json(
-        { error: "No se pudo iniciar la suscripción" },
-        { status: 500 }
-      );
-    }
-
-    // Writes to `subscriptions` are only performed with the service role:
-    // the plan/status the user ends up with must always be derived from a
-    // real PayPal subscription lifecycle (this route, /api/billing/sync and
-    // /api/billing/webhook), never from a client-writable RLS policy (see
-    // C-1 fix, migration 0017).
     const serviceSupabase = createServiceClient();
+    const lease = await acquireAccountOperation(serviceSupabase, user.id);
+    if (!lease) {
+      return NextResponse.json(
+        { error: "Hay otra operación de cuenta en curso. Intenta de nuevo en un momento." },
+        { status: 409 }
+      );
+    }
 
-    // Solo puede haber un cambio de plan pendiente: el nuevo reemplaza a
-    // cualquier anterior (que en PayPal sigue en APPROVAL_PENDING, sin
-    // cobrar, y caduca solo). Así el plazo de 24 h cuenta desde este intento.
-    await serviceSupabase
-      .from("subscriptions")
-      .update({ status: "expired" })
-      .eq("business_id", business.id)
-      .eq("status", "approval_pending");
+    try {
+      const { data: trialRows, error: trialLookupError } = await serviceSupabase.from("subscriptions")
+        .select("status,created_at,trial_ends_at").eq("business_id",business.id).eq("signup_trial",true);
+      if (trialLookupError) throw trialLookupError;
+      if (trialRows?.some((row) =>
+        (row.status === "approval_pending" && Date.now() - Date.parse(row.created_at) < 86400000) ||
+        (row.trial_ends_at && Date.parse(row.trial_ends_at) > Date.now())
+      )) return NextResponse.json({ error: "Completa o disfruta tu prueba antes de contratar otro plan." }, { status: 409 });
 
-    const { error: insertError } = await serviceSupabase.from("subscriptions").insert({
-      business_id: business.id,
-      plan,
-      status: "approval_pending",
-      paypal_subscription_id: subscription.id,
-      current_period_start: new Date().toISOString(),
-      current_period_end: new Date(
-        Date.now() + 30 * 24 * 60 * 60 * 1000
-      ).toISOString(),
-    });
-    if (insertError) throw new Error(insertError.message);
+      // Ya cobra ese mismo plan: no se abre otra suscripción (cobro doble).
+      const { data: billing } = await supabase
+        .from("subscriptions")
+        .select("id")
+        .eq("business_id", business.id)
+        .eq("plan", plan)
+        .in("status", [...BILLABLE_STATUSES])
+        .limit(1);
+      if (billing && billing.length > 0) {
+        return NextResponse.json(
+          { error: `Ya tienes el plan ${plan === "pro" ? "Pro" : "Basic"}` },
+          { status: 400 }
+        );
+      }
 
-    return NextResponse.json({ approveUrl: subscription.approveUrl });
+      const customId = `${business.id}:${user.id}`;
+
+      const subscription = await createPaypalSubscription(planId, customId);
+
+      if (subscription.status !== "APPROVAL_PENDING" || !subscription.approveUrl) {
+        return NextResponse.json(
+          { error: "No se pudo iniciar la suscripción" },
+          { status: 500 }
+        );
+      }
+
+      // Writes to `subscriptions` are only performed with the service role:
+      // the plan/status the user ends up with must always be derived from a
+      // real PayPal subscription lifecycle (this route, /api/billing/sync and
+      // /api/billing/webhook), never from a client-writable RLS policy (see
+      // C-1 fix, migration 0017).
+      // Keep one current checkout. Closing an account reconciles older rows too;
+      // marking one expired here does not change its status at PayPal.
+      await serviceSupabase
+        .from("subscriptions")
+        .update({ status: "expired" })
+        .eq("business_id", business.id)
+        .eq("status", "approval_pending");
+
+      const { error: insertError } = await serviceSupabase.from("subscriptions").insert({
+        business_id: business.id,
+        plan,
+        status: "approval_pending",
+        requires_server_activation: true,
+        paypal_subscription_id: subscription.id,
+        current_period_start: new Date().toISOString(),
+        current_period_end: new Date(
+          Date.now() + 30 * 24 * 60 * 60 * 1000
+        ).toISOString(),
+      });
+      if (insertError) throw new Error(insertError.message);
+
+      return NextResponse.json({ approveUrl: subscription.approveUrl });
+    } finally {
+      try { await releaseAccountOperation(serviceSupabase, user.id, lease); } catch { /* lease expires */ }
+    }
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Error al iniciar suscripción";

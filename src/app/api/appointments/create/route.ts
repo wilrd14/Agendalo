@@ -61,13 +61,13 @@ function genericError(prefix: string, err: unknown): string {
 }
 
 /** Usuario con sesión (cookie), si lo hay. Nunca lanza. */
-async function getSessionUserId(): Promise<string | null> {
+async function getSessionUser() {
   try {
     const supabase = await createClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
-    return user?.id ?? null;
+    return user ?? null;
   } catch {
     return null;
   }
@@ -186,10 +186,17 @@ export async function POST(req: NextRequest) {
     }
     const employeeId = slot.employeeId;
 
-    // Cliente: el de la sesión; si no hay, el usuario con ese email (cliente
-    // recurrente sin sesión); si no existe, se crea.
-    const clientId =
-      (await getSessionUserId()) ??
+    // A signed-in booking belongs only to the caller's verified account.
+    // Never fall back to a different profile based on a form email.
+    const sessionUser = await getSessionUser();
+    if (sessionUser && (!sessionUser.email_confirmed_at ||
+        sessionUser.email?.trim().toLowerCase() !== body.clientEmail.toLowerCase())) {
+      return jsonError("Reserva con el correo verificado de tu cuenta.", 403);
+    }
+
+    // Keep legacy guest booking association until contacts are captured in
+    // the booking itself; a guest cannot change any global client profile.
+    const clientId = sessionUser?.id ??
       (await resolveClientIdByEmail(supabase, body.clientEmail, body.clientName));
     if (!clientId) {
       return jsonError(genericError("appointments/create: client not resolved", null), 500);
@@ -221,8 +228,9 @@ export async function POST(req: NextRequest) {
       return jsonError(genericError("appointments/create: insert failed", insertError), 500);
     }
 
-    // El teléfono que escribió al reservar queda en su perfil si no tenía.
-    await saveClientPhoneIfEmpty(supabase, clientId, body.clientPhone);
+    if (sessionUser) {
+      await saveClientPhoneIfEmpty(supabase, sessionUser.id, body.clientPhone);
+    }
 
     // Correo «Recibimos tu reserva» (best-effort): destinatario y contenido
     // salen de la cita guardada, no del navegador.

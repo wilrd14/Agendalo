@@ -467,7 +467,7 @@ describe("finalizePaypalPayment", () => {
     });
   });
 
-  it("pasa el empleado de la sesión a la cita, guarda el teléfono y avisa del depósito", async () => {
+  it("pasa el empleado de la sesión a la cita, no cambia el teléfono del perfil y avisa del depósito", async () => {
     const apptInsert = vi.fn().mockResolvedValue({ data: { id: "appt-9" }, error: null });
     const phoneOr = vi.fn().mockResolvedValue({ data: null, error: null });
     let apptPayload: any = null;
@@ -528,7 +528,7 @@ describe("finalizePaypalPayment", () => {
       deposit_amount: 200,
       deposit_status: "paid",
     });
-    expect(phoneOr).toHaveBeenCalledWith("phone.is.null,phone.eq.");
+    expect(phoneOr).not.toHaveBeenCalled();
     expect(mockSendEmail).toHaveBeenCalledWith(expect.anything(), "appt-9", {
       kind: "deposit",
       usd: 3.33,

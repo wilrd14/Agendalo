@@ -15,9 +15,17 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { Pencil, Trash2, Plus, Lock, UserCheck, UserX } from "lucide-react";
+import { Pencil, Trash2, Plus, Lock, UserCheck, UserX, Clock } from "lucide-react";
 import Link from "next/link";
 import { EMPLOYEE_LIMITS, PLAN_NAMES, type BusinessPlan } from "@/lib/plans";
+import EmployeeScheduleDialog, {
+  type ScheduleRow,
+} from "@/components/employees/employee-schedule-dialog";
+
+/** Fila de availability de un empleado (horario propio). */
+export interface EmployeeScheduleRow extends ScheduleRow {
+  employee_id: string;
+}
 
 interface Employee {
   id: string;
@@ -56,11 +64,17 @@ export default function EmployeesManager({
   businessId,
   initialEmployees,
   plan,
+  initialSchedules = [],
+  businessSchedule = [],
 }: {
   businessId: string;
   initialEmployees: Employee[];
   /** Plan vigente del negocio (null = sin plan vigente). */
   plan: BusinessPlan;
+  /** Filas de horario propio de los empleados (employee_id no nulo). */
+  initialSchedules?: EmployeeScheduleRow[];
+  /** Horario del negocio (filas sin employee_id). */
+  businessSchedule?: ScheduleRow[];
 }) {
   const supabase = useSupabaseBrowser();
   const [employees, setEmployees] = useState<Employee[]>(initialEmployees);
@@ -68,6 +82,11 @@ export default function EmployeesManager({
   const [editing, setEditing] = useState<Employee | null>(null);
   const [form, setForm] = useState<EmployeeForm>(initialForm);
   const [loading, setLoading] = useState(false);
+  const [schedules, setSchedules] = useState<EmployeeScheduleRow[]>(initialSchedules);
+  const [scheduleFor, setScheduleFor] = useState<Employee | null>(null);
+  const isPro = plan === "pro";
+  const ownRowsOf = (employeeId: string) =>
+    schedules.filter((r) => r.employee_id === employeeId);
 
   // Sin plan vigente se aplica el límite de Basic para no bloquear al
   // negocio que aún no elige plan.
@@ -272,7 +291,7 @@ export default function EmployeesManager({
         <div className="bg-card">
           <div
             aria-hidden="true"
-            className="hidden md:grid grid-cols-[minmax(0,1fr)_12rem_7.5rem] gap-4 border-b border-foreground px-4 py-2 text-xs text-muted-foreground"
+            className="hidden md:grid grid-cols-[minmax(0,1fr)_12rem_10rem] gap-4 border-b border-foreground px-4 py-2 text-xs text-muted-foreground"
           >
             <span>Persona</span>
             <span>Teléfono</span>
@@ -282,7 +301,7 @@ export default function EmployeesManager({
             {employees.map((employee) => (
               <li
                 key={employee.id}
-                className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-b border-border px-4 py-3 last:border-b-0 md:grid-cols-[minmax(0,1fr)_12rem_7.5rem] ${
+                className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-b border-border px-4 py-3 last:border-b-0 md:grid-cols-[minmax(0,1fr)_12rem_10rem] ${
                   employee.is_active ? "" : "bg-tone-1/60"
                 }`}
               >
@@ -312,6 +331,10 @@ export default function EmployeesManager({
                     </div>
                     <p className="truncate text-sm text-muted-foreground">
                       {employee.specialty || employee.email || "Sin especialidad"}
+                      {" · "}
+                      {isPro && ownRowsOf(employee.id).length > 0
+                        ? "Horario propio"
+                        : "Horario del negocio"}
                     </p>
                   </div>
                 </div>
@@ -338,6 +361,15 @@ export default function EmployeesManager({
                   <Button
                     variant="ghost"
                     size="icon"
+                    title={isPro ? "Horario" : "Horario (Plan Pro)"}
+                    aria-label={`Horario de ${employee.name}`}
+                    onClick={() => setScheduleFor(employee)}
+                  >
+                    <Clock className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
                     title="Editar"
                     aria-label={`Editar a ${employee.name}`}
                     onClick={() => openEdit(employee)}
@@ -359,6 +391,27 @@ export default function EmployeesManager({
             ))}
           </ul>
         </div>
+      )}
+
+      {scheduleFor && (
+        <EmployeeScheduleDialog
+          key={scheduleFor.id}
+          open
+          onOpenChange={(next) => {
+            if (!next) setScheduleFor(null);
+          }}
+          employee={scheduleFor}
+          isPro={isPro}
+          ownRows={ownRowsOf(scheduleFor.id)}
+          businessRows={businessSchedule}
+          onSaved={(rows) => {
+            const id = scheduleFor.id;
+            setSchedules((prev) => [
+              ...prev.filter((r) => r.employee_id !== id),
+              ...rows.map((r) => ({ ...r, employee_id: id })),
+            ]);
+          }}
+        />
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>

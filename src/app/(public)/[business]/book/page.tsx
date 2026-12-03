@@ -3,6 +3,8 @@ import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { getPayPalEligibility, getActiveBusinessPlan, isProPlan } from "@/lib/plans";
+import { getBookableEmployees } from "@/lib/booking";
+import { effectiveAvailability } from "@/lib/availability";
 import BookingFlow from "@/components/booking/booking-flow";
 import { resolveConversionRate } from "@/lib/divisa";
 
@@ -35,12 +37,6 @@ export default async function BookPage({
   const { data: availability } = await supabase
     .from("availability")
     .select("*")
-    .eq("business_id", businessData.id)
-    .eq("is_active", true);
-
-  const { data: employees } = await supabase
-    .from("employees")
-    .select("id, name")
     .eq("business_id", businessData.id)
     .eq("is_active", true);
 
@@ -100,6 +96,15 @@ export default async function BookPage({
   // depósito: no hay forma de cobrarlo online y la cita sigue el flujo
   // manual habitual.
   const businessPlan = await getActiveBusinessPlan(serviceSupabase, businessData.id);
+
+  // Solo se ofrecen los primeros EMPLOYEE_LIMITS[plan] empleados activos por
+  // antigüedad (sin plan, el límite de Basic): los mismos que el servidor
+  // acepta y asigna. Los horarios propios por empleado son de Pro.
+  const employees = await getBookableEmployees(serviceSupabase, businessData.id, businessPlan);
+  const bookingAvailability = effectiveAvailability(
+    availability ?? [],
+    isProPlan(businessPlan)
+  );
   const depositRequired =
     isProPlan(businessPlan) &&
     Boolean(businessData.deposit_required) &&
@@ -155,8 +160,8 @@ export default async function BookPage({
       <BookingFlow
         business={businessProps}
         services={services ?? []}
-        availability={availability ?? []}
-        employees={employees ?? []}
+        availability={bookingAvailability}
+        employees={employees.map(({ id, name, specialty }) => ({ id, name, specialty }))}
         token={businessData.slug}
         transferMethod={transferMethod}
         paypalEnabled={

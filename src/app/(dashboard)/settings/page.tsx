@@ -27,10 +27,13 @@ export default async function SettingsPage() {
     redirect("/onboarding");
   }
 
+  // Solo el horario del negocio: los horarios propios de empleados se
+  // editan en Empleados.
   const { data: availability } = await supabase
     .from("availability")
     .select("*")
-    .eq("business_id", business.id);
+    .eq("business_id", business.id)
+    .is("employee_id", null);
 
   const { data: paymentMethods } = await supabase
     .from("business_payment_methods")

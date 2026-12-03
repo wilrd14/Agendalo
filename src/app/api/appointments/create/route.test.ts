@@ -19,12 +19,14 @@ const { mockCreateUser, mockGetUser, mockSendBookingEmail, tables, inserted, upd
 function makeQuery(table: string) {
   const cfg = tables.current[table] ?? {};
   const q: any = {};
-  for (const m of ["select", "eq", "in", "lt", "gt", "order"]) {
+  for (const m of ["select", "eq", "neq", "in", "lt", "gt", "order"]) {
     q[m] = vi.fn(() => q);
   }
   q.maybeSingle = vi.fn(async () => ({ data: cfg.row ?? null, error: null }));
-  q.limit = vi.fn(async () => ({ data: cfg.overlapping ?? [], error: null }));
-  // `availability` termina en el último .eq(): se resuelve como thenable.
+  // .limit(): solapes (appointments), empleados reservables (employees) o
+  // historial de suscripciones (subscriptions).
+  q.limit = vi.fn(async () => ({ data: cfg.overlapping ?? cfg.list ?? [], error: null }));
+  // `availability` y las citas del día terminan sin terminal: thenable.
   q.then = (resolve: any) => resolve({ data: cfg.rows ?? [], error: null });
   q.update = vi.fn((payload: any) => {
     const entry: { table: string; payload: any; or?: string } = { table, payload };
@@ -79,7 +81,9 @@ function baseTables(overrides: Record<string, any> = {}) {
     rate_limit_log: {},
     businesses: { row: { id: BIZ, timezone: "America/Santo_Domingo" } },
     services: { row: { id: SVC, duration_minutes: 60 } },
-    employees: { row: { id: EMP } },
+    // Sin empleados por defecto: regla por negocio.
+    employees: { list: [] },
+    subscriptions: { list: [] },
     availability: {
       rows: [{ day_of_week: 1, start_time: "09:00:00", end_time: "12:00:00", employee_id: null }],
     },
@@ -217,15 +221,94 @@ describe("POST /api/appointments/create", () => {
   });
 
   it("con empleado sin horario propio valida contra el horario del negocio", async () => {
+    tables.current = baseTables({ employees: { list: [{ id: EMP, created_at: "2026-01-01" }] } });
     const res = await POST(request({ employeeId: EMP }));
     expect(res.status).toBe(201);
     expect(inserted.current.employee_id).toBe(EMP);
   });
 
   it("devuelve 400 si el empleado no pertenece al negocio o no está activo", async () => {
-    tables.current = baseTables({ employees: { row: null } });
+    tables.current = baseTables({ employees: { list: [] } });
     const res = await POST(request({ employeeId: EMP }));
     expect(res.status).toBe(400);
+  });
+
+  describe("con equipo", () => {
+    const EMP2 = "44444444-4444-4444-8444-444444444444";
+    const team = [
+      { id: EMP, created_at: "2026-01-01" },
+      { id: EMP2, created_at: "2026-02-01" },
+    ];
+
+    it("«Quien esté disponible» asigna al empleado libre con menos citas ese día", async () => {
+      tables.current = baseTables({
+        employees: { list: team },
+        appointments: {
+          overlapping: [],
+          rows: [{ start_time: "09:00:00", end_time: "10:00:00", employee_id: EMP }],
+        },
+      });
+      const res = await POST(request({}));
+      expect(res.status).toBe(201);
+      expect(inserted.current.employee_id).toBe(EMP2);
+    });
+
+    it("en empate asigna al más antiguo", async () => {
+      tables.current = baseTables({ employees: { list: team } });
+      const res = await POST(request({}));
+      expect(res.status).toBe(201);
+      expect(inserted.current.employee_id).toBe(EMP);
+    });
+
+    it("una cita de otro empleado a la misma hora no bloquea", async () => {
+      tables.current = baseTables({
+        employees: { list: team },
+        appointments: {
+          overlapping: [],
+          rows: [{ start_time: "10:00:00", end_time: "11:00:00", employee_id: EMP }],
+        },
+      });
+      const res = await POST(request({}));
+      expect(res.status).toBe(201);
+      expect(inserted.current.employee_id).toBe(EMP2);
+    });
+
+    it("una cita antigua sin empleado no bloquea a los empleados", async () => {
+      tables.current = baseTables({
+        employees: { list: team },
+        appointments: {
+          overlapping: [],
+          rows: [{ start_time: "10:00:00", end_time: "11:00:00", employee_id: null }],
+        },
+      });
+      const res = await POST(request({}));
+      expect(res.status).toBe(201);
+      expect(inserted.current.employee_id).toBe(EMP);
+    });
+
+    it("409 si nadie está libre en esa franja", async () => {
+      tables.current = baseTables({
+        employees: { list: team },
+        appointments: {
+          overlapping: [],
+          rows: [
+            { start_time: "10:00:00", end_time: "11:00:00", employee_id: EMP },
+            { start_time: "09:30:00", end_time: "10:30:00", employee_id: EMP2 },
+          ],
+        },
+      });
+      const res = await POST(request({}));
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toBe("Ese horario ya no está disponible, elige otro.");
+      expect(inserted.current).toBeNull();
+    });
+
+    it("con empleado elegido revisa el solape solo de ese empleado", async () => {
+      tables.current = baseTables({ employees: { list: team } });
+      const res = await POST(request({ employeeId: EMP2 }));
+      expect(res.status).toBe(201);
+      expect(inserted.current.employee_id).toBe(EMP2);
+    });
   });
 
   it("devuelve 400 si el servicio no pertenece al negocio o está inactivo", async () => {

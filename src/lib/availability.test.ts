@@ -11,6 +11,11 @@ import {
   toMinutes,
   minutesToTime,
   slotStepMinutes,
+  busyForEmployee,
+  effectiveAvailability,
+  getAvailableSlotsAnyEmployee,
+  hasAvailabilityOnDayAnyEmployee,
+  pickFreeEmployee,
   type AvailabilityWindow,
 } from "@/lib/availability";
 
@@ -61,9 +66,14 @@ describe("applicableWindows (regla de horario)", () => {
     expect(applicableWindows(all, 1, "emp-ana")).toEqual(ana);
   });
 
-  it("con empleado sin filas propias ese día usa el horario del negocio", () => {
-    expect(applicableWindows(all, 2, "emp-ana")).toEqual([business[1]]);
+  it("con empleado sin horario propio usa el horario del negocio", () => {
     expect(applicableWindows(all, 1, "emp-otro")).toEqual([business[0]]);
+    expect(applicableWindows(all, 2, "emp-otro")).toEqual([business[1]]);
+  });
+
+  it("con horario propio, un día sin filas suyas no trabaja (no vuelve al del negocio)", () => {
+    expect(applicableWindows(all, 2, "emp-ana")).toEqual([]);
+    expect(hasAvailabilityOnDay(all, 2, "emp-ana")).toBe(false);
   });
 
   it("hasAvailabilityOnDay sigue la misma regla", () => {
@@ -206,5 +216,175 @@ describe("getAvailableSlots", () => {
         durationMinutes: 60,
       })
     ).toEqual(["09:00", "09:30", "10:00", "10:30", "11:00"]);
+  });
+});
+
+describe("solape por empleado", () => {
+  const busy = [
+    { start: "09:00", end: "10:00", employee_id: "emp-ana" },
+    { start: "10:00", end: "11:00", employee_id: "emp-luis" },
+    { start: "11:00", end: "12:00", employee_id: null },
+  ];
+
+  it("busyForEmployee: con empleado solo sus citas; sin empleado, todas", () => {
+    expect(busyForEmployee(busy, "emp-ana")).toEqual([busy[0]]);
+    expect(busyForEmployee(busy, null)).toEqual(busy);
+  });
+
+  it("getAvailableSlots con empleado ignora las citas de otros y las sin empleado", () => {
+    expect(
+      getAvailableSlots({
+        availability: business,
+        date: MONDAY,
+        employeeId: "emp-luis",
+        durationMinutes: 60,
+        busy,
+      })
+    ).toEqual(["09:00", "11:00"]);
+  });
+});
+
+describe("«Quien esté disponible»", () => {
+  it("une las horas en que al menos un empleado trabaja y está libre", () => {
+    expect(
+      getAvailableSlotsAnyEmployee({
+        availability: all,
+        date: MONDAY,
+        employeeIds: ["emp-ana", "emp-luis"],
+        durationMinutes: 60,
+        busy: [
+          { start: "09:00", end: "10:00", employee_id: "emp-luis" },
+          { start: "14:00", end: "15:00", employee_id: "emp-ana" },
+        ],
+      })
+    ).toEqual(["10:00", "10:30", "11:00", "15:00"]);
+  });
+
+  it("una hora ocupada por todos desaparece", () => {
+    expect(
+      getAvailableSlotsAnyEmployee({
+        availability: business,
+        date: MONDAY,
+        employeeIds: ["a", "b"],
+        durationMinutes: 60,
+        busy: [
+          { start: "09:00", end: "10:00", employee_id: "a" },
+          { start: "09:00", end: "10:00", employee_id: "b" },
+        ],
+      })
+    ).toEqual(["10:00", "10:30", "11:00"]);
+  });
+
+  it("sin empleados usa el horario del negocio y todas sus citas", () => {
+    expect(
+      getAvailableSlotsAnyEmployee({
+        availability: business,
+        date: MONDAY,
+        employeeIds: [],
+        durationMinutes: 60,
+        busy: [{ start: "09:00", end: "10:00", employee_id: "x" }],
+      })
+    ).toEqual(["10:00", "10:30", "11:00"]);
+  });
+
+  it("hasAvailabilityOnDayAnyEmployee mira el horario de cada empleado", () => {
+    const onlyAnaSunday: AvailabilityWindow[] = [
+      { day_of_week: 0, start_time: "09:00", end_time: "12:00", employee_id: "emp-ana" },
+    ];
+    expect(hasAvailabilityOnDayAnyEmployee(onlyAnaSunday, 0, ["emp-ana", "emp-luis"])).toBe(true);
+    expect(hasAvailabilityOnDayAnyEmployee(onlyAnaSunday, 0, ["emp-luis"])).toBe(false);
+    expect(hasAvailabilityOnDayAnyEmployee(business, 1, [])).toBe(true);
+  });
+});
+
+describe("pickFreeEmployee", () => {
+  const team = [
+    { id: "emp-ana", created_at: "2026-01-01T00:00:00Z" },
+    { id: "emp-luis", created_at: "2026-02-01T00:00:00Z" },
+  ];
+
+  it("elige al que tiene menos citas ese día", () => {
+    expect(
+      pickFreeEmployee({
+        employees: team,
+        availability: business,
+        date: MONDAY,
+        start: "10:00",
+        end: "11:00",
+        busy: [{ start: "09:00", end: "10:00", employee_id: "emp-ana" }],
+      })
+    ).toBe("emp-luis");
+  });
+
+  it("en empate elige al más antiguo", () => {
+    expect(
+      pickFreeEmployee({
+        employees: [...team].reverse(),
+        availability: business,
+        date: MONDAY,
+        start: "10:00",
+        end: "11:00",
+        busy: [],
+      })
+    ).toBe("emp-ana");
+  });
+
+  it("salta al que está ocupado o no trabaja a esa hora", () => {
+    expect(
+      pickFreeEmployee({
+        employees: team,
+        availability: all,
+        date: MONDAY,
+        start: "10:00",
+        end: "11:00",
+        busy: [],
+      })
+    ).toBe("emp-luis");
+    expect(
+      pickFreeEmployee({
+        employees: team,
+        availability: business,
+        date: MONDAY,
+        start: "10:00",
+        end: "11:00",
+        busy: [{ start: "10:30", end: "11:30", employee_id: "emp-ana" }],
+      })
+    ).toBe("emp-luis");
+  });
+
+  it("las citas sin empleado no bloquean a nadie", () => {
+    expect(
+      pickFreeEmployee({
+        employees: team,
+        availability: business,
+        date: MONDAY,
+        start: "10:00",
+        end: "11:00",
+        busy: [{ start: "10:00", end: "11:00", employee_id: null }],
+      })
+    ).toBe("emp-ana");
+  });
+
+  it("null si nadie está libre", () => {
+    expect(
+      pickFreeEmployee({
+        employees: team,
+        availability: business,
+        date: MONDAY,
+        start: "10:00",
+        end: "11:00",
+        busy: [
+          { start: "10:00", end: "11:00", employee_id: "emp-ana" },
+          { start: "10:00", end: "11:00", employee_id: "emp-luis" },
+        ],
+      })
+    ).toBeNull();
+  });
+});
+
+describe("effectiveAvailability", () => {
+  it("fuera de Pro ignora los horarios propios de empleados", () => {
+    expect(effectiveAvailability(all, false)).toEqual(business);
+    expect(effectiveAvailability(all, true)).toEqual(all);
   });
 });

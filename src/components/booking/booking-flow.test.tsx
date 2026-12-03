@@ -284,7 +284,7 @@ describe("BookingFlow - disponibilidad", () => {
     expect(await screen.findByRole("button", { name: /^09:00$/ })).toBeInTheDocument();
   });
 
-  it("sin empleado no mezcla el horario propio de un empleado", async () => {
+  it("«Quien esté disponible» ofrece las horas en que trabaja algún empleado", async () => {
     const day = new Date().getDay();
     render(
       <BookingFlow
@@ -298,12 +298,43 @@ describe("BookingFlow - disponibilidad", () => {
       />
     );
     await pickFutureDay();
-    expect(await screen.findByRole("button", { name: /^09:00$/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^15:00$/ })).not.toBeInTheDocument();
+    // Ana es la única y tiene horario propio: el del negocio no aplica.
+    expect(await screen.findByRole("button", { name: /^15:00$/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^09:00$/ })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Ana" }));
     expect(await screen.findByRole("button", { name: /^15:00$/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^09:00$/ })).not.toBeInTheDocument();
+  });
+
+  it("la cita de un empleado solo le quita esa hora a él", async () => {
+    mockFetch({
+      "/api/availability": {
+        json: { busy: [{ start: "09:00", end: "10:00", employee_id: "emp-1" }] },
+      },
+    });
+    render(
+      <BookingFlow
+        {...baseProps({
+          employees: [
+            { id: "emp-1", name: "Ana" },
+            { id: "emp-2", name: "Luis" },
+          ],
+        })}
+      />
+    );
+    await pickFutureDay();
+    // Con «Quien esté disponible», Luis sigue libre a las 09:00.
+    expect(await screen.findByRole("button", { name: /^09:00$/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Ana" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^09:00$/ })).not.toBeInTheDocument()
+    );
+    expect(screen.getByRole("button", { name: /^10:00$/ })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Luis" }));
+    expect(await screen.findByRole("button", { name: /^09:00$/ })).toBeInTheDocument();
   });
 });
 

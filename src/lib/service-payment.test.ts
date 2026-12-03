@@ -96,6 +96,11 @@ function makeQuery(handlers: Record<string, any> | undefined) {
 
   q.single = vi.fn();
 
+  // Consultas que se esperan sin terminal (availability, citas del día).
+  if (handlers?.rows) {
+    q.then = (resolve: any) => resolve({ data: handlers.rows, error: null });
+  }
+
   return q;
 }
 
@@ -352,6 +357,12 @@ describe("finalizePaypalPayment", () => {
       businesses: {
         maybeSingle: vi.fn().mockResolvedValue({ data: { name: "Mi Negocio" }, error: null }),
       },
+      employees: {
+        limit: vi.fn().mockResolvedValue({
+          data: [{ id: "emp-ana", name: "Ana", specialty: null, created_at: "2026-01-01" }],
+          error: null,
+        }),
+      },
       appointments: { insert: apptInsert },
       payments: { insert: vi.fn().mockResolvedValue({ data: null, error: null }) },
     });
@@ -387,6 +398,79 @@ describe("finalizePaypalPayment", () => {
       usd: 3.33,
       local: 200,
       currency: "DOP",
+    });
+  });
+
+  describe("«Quien esté disponible» en un negocio con empleados", () => {
+    const team = [
+      { id: "emp-ana", name: "Ana", specialty: null, created_at: "2026-01-01" },
+      { id: "emp-luis", name: "Luis", specialty: null, created_at: "2026-02-01" },
+    ];
+    // 2099-01-15 es jueves (day_of_week 4).
+    const businessHours = [
+      { day_of_week: 4, start_time: "09:00:00", end_time: "18:00:00", employee_id: null },
+    ];
+
+    function setTeamQueries(busy: any[], apptInsert: any) {
+      setQueries({
+        payment_sessions: {
+          maybeSingle: vi.fn().mockResolvedValue({
+            data: { ...session, employee_id: null },
+            error: null,
+          }),
+          update: vi.fn().mockResolvedValue({ data: null, error: null }),
+        },
+        users: { maybeSingle: vi.fn().mockResolvedValue({ data: { id: "client-1" }, error: null }) },
+        employees: { limit: vi.fn().mockResolvedValue({ data: team, error: null }) },
+        availability: { rows: businessHours },
+        appointments: { rows: busy, insert: apptInsert },
+        payments: { insert: vi.fn().mockResolvedValue({ data: null, error: null }) },
+      });
+    }
+
+    it("asigna antes de insertar al empleado libre con menos citas ese día", async () => {
+      let apptPayload: any = null;
+      const apptInsert = vi.fn().mockResolvedValue({ data: { id: "appt-a" }, error: null });
+      setTeamQueries(
+        // Ana (la más antigua) ya tiene una cita ese día a otra hora.
+        [{ start_time: "15:00:00", end_time: "16:00:00", employee_id: "emp-ana" }],
+        apptInsert
+      );
+      const realFrom = fromImpl.current!;
+      fromImpl.current = (table: string) => {
+        const q = realFrom(table);
+        if (table === "appointments") {
+          const insert = q.insert;
+          q.insert = vi.fn((payload: any) => {
+            apptPayload = payload;
+            return insert(payload);
+          });
+        }
+        return q;
+      };
+      mockCapture.mockResolvedValueOnce({
+        captureId: "CAP-A",
+        status: "COMPLETED",
+        amount: { value: "16.67", currency_code: "USD" },
+      });
+
+      const result = await finalizePaypalPayment("sess-1", "ORD-X");
+      expect(result.success).toBe(true);
+      expect(apptPayload.employee_id).toBe("emp-luis");
+    });
+
+    it("si nadie está libre no cobra y devuelve «Ese horario ya no está disponible»", async () => {
+      setTeamQueries(
+        [
+          { start_time: "10:00:00", end_time: "11:00:00", employee_id: "emp-ana" },
+          { start_time: "10:30:00", end_time: "11:30:00", employee_id: "emp-luis" },
+        ],
+        vi.fn()
+      );
+      const result = await finalizePaypalPayment("sess-1", "ORD-X");
+      expect(result.success).toBe(false);
+      expect(result.error).toBe("Ese horario ya no está disponible, elige otro.");
+      expect(mockCapture).not.toHaveBeenCalled();
     });
   });
 

@@ -15,6 +15,12 @@ export async function POST(req: NextRequest) {
 
     const result = await finalizePaypalPayment(sessionId, orderId);
 
+    if (result.pending) {
+      return NextResponse.json({ success: false, pending: true }, { status: 202 });
+    }
+    if (result.paidWithoutBooking) {
+      return NextResponse.json({ paidWithoutBooking: true, error: result.error }, { status: 409 });
+    }
     if (!result.success) {
       return NextResponse.json({ error: result.error }, { status: 400 });
     }

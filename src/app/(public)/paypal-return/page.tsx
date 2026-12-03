@@ -46,6 +46,8 @@ export default async function PaypalReturnPage({
   let description =
     "Estamos confirmando tu reserva. Si esta página no se actualiza, vuelve a intentarlo.";
   let success = false;
+  let pending = false;
+  let paidWithoutBooking = false;
   let isDeposit = false;
   let businessSlug: string | null = null;
   let poster: PosterData | null = null;
@@ -111,6 +113,14 @@ export default async function PaypalReturnPage({
             paidUsd: Number(session.amount_usd),
             currency: session.currency,
           };
+        } else if (result.pending) {
+          pending = true;
+          title = "Pago en revisión";
+          description = "PayPal está revisando tu pago. Tu cita aún no está confirmada. No vuelvas a pagar; puedes consultar el estado desde esta página.";
+        } else if (result.paidWithoutBooking) {
+          paidWithoutBooking = true;
+          title = "Pago recibido, cita sin confirmar";
+          description = result.error ?? "Contacta al negocio antes de volver a reservar.";
         } else if (result.error === SESSION_EXPIRED) {
           title = "Tu sesión de pago venció";
           description =
@@ -133,7 +143,7 @@ export default async function PaypalReturnPage({
 
   return (
     <PublicNotice
-      tone={success ? "done" : "problem"}
+      tone={success ? "done" : pending ? "neutral" : "problem"}
       title={title}
       description={description}
       actions={
@@ -143,6 +153,11 @@ export default async function PaypalReturnPage({
               ...(businessSlug
                 ? [{ href: businessHref, label: "Volver al negocio" }]
                 : []),
+            ]
+          : pending || paidWithoutBooking
+          ? [
+              ...(pending ? [{ href: `/paypal-return?session=${encodeURIComponent(sessionId ?? "")}`, label: "Consultar estado", primary: true }] : []),
+              { href: businessHref, label: businessSlug ? "Volver al negocio" : "Volver al inicio" },
             ]
           : [
               {

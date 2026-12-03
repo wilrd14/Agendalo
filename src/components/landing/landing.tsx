@@ -120,7 +120,7 @@ export function Landing() {
                 <p className="lede">Tu página de reservas y cobros. Compartes un enlace y tus clientes eligen servicio, día y hora.</p>
                 <div className="cta-row">
                   <Link className="btn" href="/register">Empieza gratis</Link>
-                  <p>14 días con todo el plan Pro.</p>
+                  <p>14 días gratis para configurar tu negocio. El cobro por PayPal requiere Pro vigente.</p>
                 </div>
               </div>
               <Link className="quiet-link login" href="/login">Entrar</Link>
@@ -242,7 +242,7 @@ export function Landing() {
         {/* 4 · Decisión: el papel ganó y se queda */}
         <section className="plans" id="precios" aria-labelledby="precios-titulo">
           <h2 className="display" id="precios-titulo" data-sc-in>Dos planes. Un enlace.</h2>
-          <p data-sc-in>Una suscripción mensual. Empiezas con 14 días gratis con todo el plan Pro, y cancelas cuando quieras.</p>
+          <p data-sc-in>Una suscripción mensual. Empiezas con 14 días gratis. El cobro por PayPal está disponible al activar Pro, y puedes cancelar cuando quieras.</p>
           <div className="plans__grid" data-sc-in data-sc-stagger="70">
             {PLANS.map((plan) => (
               <article key={plan.id} className={`plan plan--${plan.id}`} aria-labelledby={`plan-${plan.id}`}>

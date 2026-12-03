@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const { mockCapture, mockCreateUser, mockSendEmail, fromImpl } = vi.hoisted(() => {
+const { mockCapture, mockLookup, mockEligibility, mockCreateUser, mockSendEmail, fromImpl } = vi.hoisted(() => {
   return {
     mockCapture: vi.fn(),
+    mockLookup: vi.fn(),
+    mockEligibility: vi.fn(),
     mockCreateUser: vi.fn(),
     mockSendEmail: vi.fn(),
     fromImpl: { current: null as null | ((table: string) => any) },
@@ -15,12 +17,33 @@ vi.mock("@/lib/supabase/server", () => ({
       if (fromImpl.current) return fromImpl.current(table);
       return {};
     },
+    rpc: (_name: string, args: Record<string, unknown>) => ({
+      single: async () => {
+        if (!args.p_bookable) return { data: { outcome: "conflict" }, error: null };
+        const lookup = fromImpl.current?.("payment_sessions");
+        const session = (await lookup.maybeSingle()).data;
+        const deposit = session.session_type === "deposit";
+        const appointment = await fromImpl.current?.("appointments").insert({
+          employee_id: args.p_employee_id,
+          client_id: args.p_client_id,
+          ...(deposit ? { deposit_amount: session.amount_dop, deposit_status: "paid" } : {}),
+        }).select().single();
+        if (appointment?.error) return { data: null, error: appointment.error };
+        return { data: { outcome: "booked", appointment_id: appointment?.data?.id }, error: null };
+      },
+    }),
     auth: { admin: { createUser: mockCreateUser } },
   }),
 }));
 
 vi.mock("@/lib/paypal", () => ({
   capturePaypalOrder: mockCapture,
+  getPaypalOrderCapture: mockLookup,
+}));
+
+vi.mock("@/lib/plans", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/plans")>()),
+  getPayPalEligibility: mockEligibility,
 }));
 
 vi.mock("@/lib/appointment-emails", () => ({
@@ -87,11 +110,12 @@ function makeQuery(handlers: Record<string, any> | undefined) {
   // `.or()` (saveClientPhoneIfEmpty).
   const updateResult = () => {
     const r: any = Promise.resolve({ data: null, error: null });
+    r.eq = () => r;
     r.or = handlers?.or ?? vi.fn().mockResolvedValue({ data: null, error: null });
     return r;
   };
   q.update = handlers?.update
-    ? vi.fn().mockReturnValue({ eq: vi.fn().mockImplementation(handlers.update) })
+    ? vi.fn().mockReturnValue({ eq: vi.fn((...args: unknown[]) => { const r = handlers.update(...args); r.eq = () => r; return r; }) })
     : vi.fn().mockReturnValue({ eq: vi.fn().mockImplementation(updateResult) });
 
   q.single = vi.fn();
@@ -114,6 +138,8 @@ function setQueries(handlers: Record<string, any>) {
 
 beforeEach(() => {
   mockCapture.mockReset();
+  mockLookup.mockReset().mockResolvedValue(null);
+  mockEligibility.mockReset().mockResolvedValue({ allowed: true, plan: "pro" });
   mockCreateUser.mockReset();
   mockSendEmail.mockReset();
   mockSendEmail.mockResolvedValue({ ok: true, data: { id: "email-1" } });
@@ -125,6 +151,68 @@ afterEach(() => {
 });
 
 describe("finalizePaypalPayment", () => {
+  it("guarda una captura pendiente y no crea ni confirma la cita", async () => {
+    const update = vi.fn().mockResolvedValue({ data: null, error: null });
+    setQueries({ payment_sessions: {
+      maybeSingle: vi.fn().mockResolvedValue({ data: session }),
+      update,
+    } });
+    mockCapture.mockResolvedValueOnce({
+      captureId: "CAP-PENDING", status: "PENDING",
+      amount: { value: "16.67", currency_code: "USD" },
+    });
+    expect(await finalizePaypalPayment("sess-1", "ORD-X")).toMatchObject({
+      success: false, pending: true,
+    });
+    expect(update).toHaveBeenCalledWith("id", session.id);
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it("una captura en revisión se consulta sin intentar otro cobro, aun vencida", async () => {
+    setQueries({ payment_sessions: { maybeSingle: vi.fn().mockResolvedValue({
+      data: { ...session, paypal_capture_id: "CAP-PENDING", expires_at: "2000-01-01" },
+    }) } });
+    mockLookup.mockResolvedValueOnce({
+      captureId: "CAP-PENDING", status: "PENDING",
+      amount: { value: "16.67", currency_code: "USD" },
+    });
+    expect(await finalizePaypalPayment("sess-1", "ORD-X")).toMatchObject({ pending: true });
+    expect(mockCapture).not.toHaveBeenCalled();
+  });
+
+  it("un webhook nunca inicia un cobro y exige el mismo ID de captura", async () => {
+    setQueries({ payment_sessions: { maybeSingle: vi.fn().mockResolvedValue({ data: session }) } });
+    mockLookup.mockResolvedValueOnce({
+      captureId: "CAP-OTHER", status: "COMPLETED",
+      amount: { value: "16.67", currency_code: "USD" },
+    });
+    expect(await finalizePaypalPayment("sess-1", "ORD-X", "CAP-EVENT")).toMatchObject({
+      success: false,
+    });
+    expect(mockCapture).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
+  });
+
+  it("reconcilia el depósito aprobado por webhook aun si expiró la sesión", async () => {
+    const compared = vi.fn().mockResolvedValue({ data: { id: "appt-review" } });
+    setQueries({
+      payment_sessions: { maybeSingle: vi.fn().mockResolvedValue({ data: {
+        ...session, paypal_capture_id: "CAP-PENDING", expires_at: "2000-01-01", session_type: "deposit",
+      } }) },
+      users: { maybeSingle: vi.fn().mockResolvedValue({ data: { id: "cli" } }) },
+      appointments: { insert: compared },
+    });
+    mockLookup.mockResolvedValueOnce({
+      captureId: "CAP-PENDING", status: "COMPLETED",
+      amount: { value: "16.67", currency_code: "USD" },
+    });
+    expect(await finalizePaypalPayment("sess-1", "ORD-X", "CAP-PENDING")).toMatchObject({
+      success: true, appointmentId: "appt-review", isDeposit: true,
+    });
+    expect(mockCapture).not.toHaveBeenCalled();
+    expect(compared).toHaveBeenCalledTimes(1);
+  });
+
   it("devuelve error si la sesión no existe", async () => {
     setQueries({
       payment_sessions: {
@@ -150,6 +238,54 @@ describe("finalizePaypalPayment", () => {
     const result = await finalizePaypalPayment("sess-1", "ORD-X");
     expect(result.success).toBe(true);
     expect(result.alreadyCompleted).toBe(true);
+  });
+
+  it("no inicia una captura si el negocio dejó de ser Pro", async () => {
+    mockEligibility.mockResolvedValueOnce({ allowed: false, plan: "basic" });
+    setQueries({ payment_sessions: { maybeSingle: vi.fn().mockResolvedValue({ data: session }) } });
+
+    const result = await finalizePaypalPayment("sess-1", "ORD-X");
+
+    expect(result.error).toMatch(/Pro vigente/);
+    expect(mockLookup).toHaveBeenCalledWith("ORD-X");
+    expect(mockCapture).not.toHaveBeenCalled();
+  });
+
+  it("finaliza una captura previa tras perder Pro sin volver a cobrar", async () => {
+    mockEligibility.mockResolvedValueOnce({ allowed: false, plan: "basic" });
+    mockLookup.mockResolvedValueOnce({
+      captureId: "CAP-X",
+      status: "COMPLETED",
+      amount: { value: "16.67", currency_code: "USD" },
+    });
+    setQueries({
+      payment_sessions: {
+        maybeSingle: vi.fn().mockResolvedValue({ data: session, error: null }),
+      },
+      users: { maybeSingle: vi.fn().mockResolvedValue({ data: { id: "client-1" }, error: null }) },
+      services: { maybeSingle: vi.fn().mockResolvedValue({ data: { name: "Consulta" }, error: null }) },
+      businesses: { maybeSingle: vi.fn().mockResolvedValue({ data: { name: "Mi negocio" }, error: null }) },
+      appointments: { insert: vi.fn().mockResolvedValue({ data: { id: "appt-1" }, error: null }) },
+      payments: { insert: vi.fn().mockResolvedValue({ data: null, error: null }) },
+    });
+
+    expect(await finalizePaypalPayment("sess-1", "ORD-X")).toMatchObject({
+      success: true, appointmentId: "appt-1", paidAmount: 16.67,
+    });
+    expect(mockCapture).not.toHaveBeenCalled();
+    expect(mockLookup).toHaveBeenCalledWith("ORD-X");
+  });
+
+  it("rechaza una captura previa si el importe no coincide", async () => {
+    mockEligibility.mockResolvedValueOnce({ allowed: false, plan: "basic" });
+    mockLookup.mockResolvedValueOnce({
+      captureId: "CAP-X",
+      amount: { value: "1.00", currency_code: "USD" },
+    });
+    setQueries({ payment_sessions: { maybeSingle: vi.fn().mockResolvedValue({ data: session }) } });
+
+    expect((await finalizePaypalPayment("sess-1", "ORD-X")).error).toMatch(/no coincide/);
+    expect(mockCapture).not.toHaveBeenCalled();
   });
 
   it("rechaza si el orderId no coincide", async () => {
@@ -528,7 +664,7 @@ describe("finalizePaypalPayment", () => {
     expect(mockCreateUser).toHaveBeenCalledTimes(1);
   });
 
-  it("marca la sesión como failed si la cita no se pudo crear tras capturar el pago (M-2 best-effort)", async () => {
+  it("devuelve un error recuperable si falla la transacción de reserva", async () => {
     const updateSpy = vi.fn().mockResolvedValue({ data: null, error: null });
     setQueries({
       payment_sessions: {
@@ -559,6 +695,7 @@ describe("finalizePaypalPayment", () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/No se pudo procesar el pago/);
-    expect(updateSpy).toHaveBeenCalled();
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(mockSendEmail).not.toHaveBeenCalled();
   });
 });

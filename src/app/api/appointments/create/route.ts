@@ -13,6 +13,7 @@ import {
   minutesToTime,
   toMinutes,
 } from "@/lib/availability";
+import { hasBusinessBookingAccess } from "@/lib/signup-trial";
 import { getActiveBusinessPlan, isProPlan } from "@/lib/plans";
 import {
   getBookableEmployees,
@@ -100,11 +101,15 @@ export async function POST(req: NextRequest) {
 
     const { data: business } = await supabase
       .from("businesses")
-      .select("id, timezone")
+      .select("id, timezone, signup_trial_required")
       .eq("id", body.businessId)
       .maybeSingle();
     if (!business) {
       return jsonError("Este negocio no existe.", 404);
+    }
+
+    if (business.signup_trial_required && !await hasBusinessBookingAccess(supabase, body.businessId)) {
+      return jsonError("Este negocio no está recibiendo reservas en línea.", 403);
     }
 
     // El servicio debe pertenecer al negocio y estar activo. La duración sale

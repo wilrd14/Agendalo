@@ -2,10 +2,12 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
-import { getPayPalEligibility, getActiveBusinessPlan, isProPlan } from "@/lib/plans";
+import { getPayPalEligibility, isProPlan } from "@/lib/plans";
 import { getBookableEmployees } from "@/lib/booking";
 import { effectiveAvailability } from "@/lib/availability";
 import BookingFlow from "@/components/booking/booking-flow";
+import { hasBusinessBookingAccess } from "@/lib/signup-trial";
+import PublicNotice from "@/components/booking/public-notice";
 import { resolveConversionRate } from "@/lib/divisa";
 
 export const dynamic = "force-dynamic";
@@ -48,6 +50,9 @@ export default async function BookPage({
   // service role and passed down as a prop instead of letting the client
   // component query it directly.
   const serviceSupabase = createServiceClient();
+  if (businessData.signup_trial_required && !await hasBusinessBookingAccess(serviceSupabase,businessData.id)) {
+    return <PublicNotice title="Reservas no disponibles" description="Este negocio no está recibiendo reservas en línea." actions={[{ href: `/${business}`, label: "Ver negocio" }]} />;
+  }
   const { data: paymentMethodsData } = await serviceSupabase
     .from("business_payment_methods")
     .select("*")
@@ -75,16 +80,11 @@ export default async function BookPage({
       }
     | undefined;
 
-  // PayPal (cobro online por servicio) es feature exclusiva de Pro. Durante la
-  // prueba gratuita el negocio también puede ofrecerlo. Se consulta con service
-  // role porque la página es pública (RLS de subscriptions restringe al dueño).
-  const paypalEligibility = await getPayPalEligibility(serviceSupabase, {
-    id: businessData.id,
-    created_at: businessData.created_at,
-  });
+  // El plan se consulta con service role: la página de reservas es pública.
+  const paypalEligibility = await getPayPalEligibility(serviceSupabase, businessData.id);
 
   // Tasa del dueño si la fijó; si no, la del Banco Central del día (Divisa).
-  const paypalRate = paypalMethod?.is_enabled
+  const paypalRate = paypalEligibility.allowed && paypalMethod?.is_enabled
     ? await resolveConversionRate(paypalMethod.paypal_conversion_rate)
     : { rate: 0, auto: null };
   const hasConfiguredPaypal =
@@ -95,7 +95,7 @@ export default async function BookPage({
   // en línea. Si el negocio no tiene PayPal habilitado, no se exige
   // depósito: no hay forma de cobrarlo online y la cita sigue el flujo
   // manual habitual.
-  const businessPlan = await getActiveBusinessPlan(serviceSupabase, businessData.id);
+  const businessPlan = paypalEligibility.plan;
 
   // Solo se ofrecen los primeros EMPLOYEE_LIMITS[plan] empleados activos por
   // antigüedad (sin plan, el límite de Basic): los mismos que el servidor

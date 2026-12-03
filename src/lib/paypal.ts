@@ -44,7 +44,9 @@ export async function getPaypalAccessToken(): Promise<string> {
 
 export async function createPaypalSubscription(
   planId: string,
-  customId: string
+  customId: string,
+  returnPath = "/billing?success=1",
+  startTime?: string
 ): Promise<{ id: string; status: string; approveUrl?: string }> {
   const token = await getPaypalAccessToken();
 
@@ -53,13 +55,15 @@ export async function createPaypalSubscription(
   const body = {
     plan_id: planId,
     custom_id: customId,
+    ...(startTime ? { start_time: startTime } : {}),
     application_context: {
       brand_name: "Agendalo",
       shipping_preference: "NO_SHIPPING",
-      user_action: "SUBSCRIBE_NOW",
+      // Consent alone must not activate billing. Agendalo confirms separately under the account lease.
+      user_action: "CONTINUE",
       payment_method: { payer_selected: "PAYPAL", payee_preferred: "UNRESTRICTED" },
-      return_url: `${siteUrl}/billing?success=1`,
-      cancel_url: `${siteUrl}/billing?canceled=1`,
+      return_url: `${siteUrl}${returnPath}`,
+      cancel_url: `${siteUrl}${returnPath.startsWith("/onboarding") ? "/onboarding?paypal=cancelled" : "/billing?canceled=1"}`,
     },
   };
 
@@ -90,7 +94,9 @@ export async function createPaypalSubscription(
 
 export async function getPaypalSubscription(
   subscriptionId: string
-): Promise<{ status: string; billing_info?: { next_billing_time?: string } }> {
+): Promise<{ status: string; plan_id?: string; start_time?: string; billing_info?: {
+  next_billing_time?: string; last_payment?: { amount?: { value?: string } };
+} }> {
   const token = await getPaypalAccessToken();
   const res = await fetch(
     `${PAYPAL_BASE}/v1/billing/subscriptions/${subscriptionId}`,
@@ -100,6 +106,39 @@ export async function getPaypalSubscription(
     throw new Error(`PayPal get subscription failed: ${res.status}`);
   }
   return res.json();
+}
+
+interface BillingPrice { value?: string; currency_code?: string }
+interface PayPalPlanCycle {
+  frequency?: { interval_unit?: string; interval_count?: number };
+  tenure_type?: string;
+  sequence?: number;
+  total_cycles?: number;
+  pricing_scheme?: { fixed_price?: BillingPrice };
+}
+export async function getPaypalSubscriptionPlan(planId: string): Promise<{
+  status: string; billing_cycles?: PayPalPlanCycle[];
+  payment_preferences?: { setup_fee?: BillingPrice };
+}> {
+  const token = await getPaypalAccessToken();
+  const response = await fetch(`${PAYPAL_BASE}/v1/billing/plans/${encodeURIComponent(planId)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error(`PayPal plan lookup failed: ${response.status}`);
+  return response.json();
+}
+
+export async function activatePaypalSubscription(subscriptionId: string): Promise<void> {
+  const token = await getPaypalAccessToken();
+  const response = await fetch(
+    `${PAYPAL_BASE}/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}/activate`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "El titular confirmó su plan en Agendalo" }),
+    }
+  );
+  if (!response.ok) throw new Error(`PayPal activate failed: ${response.status}`);
 }
 
 export async function cancelPaypalSubscription(
@@ -263,6 +302,7 @@ export async function capturePaypalOrder(orderId: string): Promise<{
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
+        "PayPal-Request-Id": `capture-${orderId}`,
       },
       body: "{}",
     }
@@ -286,4 +326,23 @@ export async function capturePaypalOrder(orderId: string): Promise<{
     status: capture?.status ?? data.status,
     amount: capture?.amount ?? { value: "0", currency_code: "USD" },
   };
+}
+
+/** Read an existing capture (including review) without initiating another charge. */
+export async function getPaypalOrderCapture(orderId: string): Promise<{
+  captureId: string;
+  status: string;
+  amount: { value: string; currency_code: string };
+} | null> {
+  const token = await getPaypalAccessToken();
+  const url = PAYPAL_BASE + "/v2/checkout/orders/" + encodeURIComponent(orderId);
+  const res = await fetch(url, { headers: { Authorization: "Bearer " + token } });
+  if (!res.ok) throw new Error("PayPal order lookup failed: " + res.status);
+  const data = await res.json();
+  if (data.id !== orderId) throw new Error("PayPal returned a different order");
+  const captures = data.purchase_units?.[0]?.payments?.captures ?? [];
+  const capture = captures.find((entry: { status: string }) => entry.status === "COMPLETED") ?? captures[0];
+  if (!capture) return null;
+  if (!capture.id || !capture.amount || !capture.status) throw new Error("Incomplete PayPal capture");
+  return { captureId: capture.id, status: capture.status, amount: capture.amount };
 }

@@ -74,39 +74,27 @@ describe("getActiveBusinessPlan", () => {
 });
 
 describe("getPayPalEligibility", () => {
-  const newBusiness = { id: "b", created_at: iso(NOW - 3 * DAY) };
-
-  it("negocio nuevo sin historial: prueba gratis", async () => {
-    const r = await getPayPalEligibility(fakeSupabase([]), newBusiness);
-    expect(r).toMatchObject({ allowed: true, onTrial: true, plan: null });
+  it("no permite PayPal durante la prueba sin suscripción", async () => {
+    expect(await getPayPalEligibility(fakeSupabase([]), "b")).toEqual({ allowed: false, plan: null });
   });
 
-  it("un cambio abandonado (expired) no quita la prueba", async () => {
-    const r = await getPayPalEligibility(
-      fakeSupabase([sub({ status: "expired" })]),
-      newBusiness
-    );
-    expect(r.onTrial).toBe(true);
+  it("elegir Pro o iniciar el pago no concede acceso", async () => {
+    const pending = sub({ status: "approval_pending" });
+    expect(await getPayPalEligibility(fakeSupabase([pending]), "b")).toEqual({ allowed: false, plan: null });
   });
 
-  it("quien ya pagó y su periodo venció no vuelve a la prueba", async () => {
-    const r = await getPayPalEligibility(
-      fakeSupabase([sub({ status: "cancelled", current_period_end: iso(NOW - DAY) })]),
-      newBusiness
-    );
-    expect(r).toEqual({ allowed: false, plan: null, onTrial: false, trialEndsAt: null });
+  it("Pro cancelado con periodo pagado vigente sigue cobrando por PayPal", async () => {
+    expect(await getPayPalEligibility(fakeSupabase([sub({ status: "cancelled" })]), "b"))
+      .toEqual({ allowed: true, plan: "pro" });
   });
 
-  it("Pro cancelado con periodo vigente sigue cobrando por PayPal", async () => {
-    const r = await getPayPalEligibility(
-      fakeSupabase([sub({ status: "cancelled" })]),
-      newBusiness
-    );
-    expect(r).toMatchObject({ allowed: true, plan: "pro", onTrial: false });
+  it("Pro con periodo cancelado vencido deja de cobrar por PayPal", async () => {
+    const expired = sub({ status: "cancelled", current_period_end: iso(NOW - DAY) });
+    expect(await getPayPalEligibility(fakeSupabase([expired]), "b")).toEqual({ allowed: false, plan: null });
   });
 
   it("Basic no permite PayPal", async () => {
-    const r = await getPayPalEligibility(fakeSupabase([sub({ plan: "basic" })]), newBusiness);
-    expect(r).toMatchObject({ allowed: false, plan: "basic" });
+    expect(await getPayPalEligibility(fakeSupabase([sub({ plan: "basic" })]), "b"))
+      .toEqual({ allowed: false, plan: "basic" });
   });
 });

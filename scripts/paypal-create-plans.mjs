@@ -25,10 +25,8 @@
  * Contra live exige además --confirm-live, para evitar crear planes reales por
  * accidente. Sin dependencias: requiere Node 22+ (fetch nativo).
  *
- * Prueba gratuita: los planes NO incluyen ciclo de trial. La app ya da 14 días
- * gratis desde que se crea el negocio (src/lib/plans.ts, TRIAL_DAYS), así que
- * un trial en PayPal duplicaría el periodo gratuito para quien se suscribe
- * después de esa ventana.
+ * Usa --trial para crear versiones de alta con 14 días gratis.
+ * Sin --trial, se conservan los planes normales para facturación.
  */
 
 import { readFileSync } from "node:fs";
@@ -64,7 +62,7 @@ const PLANS = [
 // ── Argumentos y entorno ────────────────────────────────────────────────
 
 function parseArgs(argv) {
-  const args = { envFile: null, confirmLive: false };
+  const args = { envFile: null, confirmLive: false, trial: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--env") {
@@ -72,11 +70,13 @@ function parseArgs(argv) {
       if (!args.envFile) fail("--env requiere una ruta");
     } else if (a.startsWith("--env=")) {
       args.envFile = a.slice("--env=".length);
+    } else if (a === "--trial") {
+      args.trial = true;
     } else if (a === "--confirm-live") {
       args.confirmLive = true;
     } else if (a === "--help" || a === "-h") {
       console.log(
-        "Uso: node scripts/paypal-create-plans.mjs [--env <ruta>] [--confirm-live]"
+        "Uso: node scripts/paypal-create-plans.mjs [--env <ruta>] [--trial] [--confirm-live]"
       );
       process.exit(0);
     } else {
@@ -220,10 +220,14 @@ function planBody(productId, plan) {
     description: plan.description,
     status: "ACTIVE",
     billing_cycles: [
+      ...(args.trial ? [{
+        frequency: { interval_unit: "DAY", interval_count: 14 },
+        tenure_type: "TRIAL", sequence: 1, total_cycles: 1,
+      }] : []),
       {
         frequency: { interval_unit: "MONTH", interval_count: 1 },
         tenure_type: "REGULAR",
-        sequence: 1,
+        sequence: args.trial ? 2 : 1,
         total_cycles: 0, // indefinido hasta que se cancele
         pricing_scheme: {
           fixed_price: { value: plan.price, currency_code: CURRENCY },
@@ -264,16 +268,20 @@ async function ensurePlan(productId, plan, existingPlans) {
   if (match) {
     const detail = await api("GET", `/v1/billing/plans/${match.id}`);
     const price = regularPrice(detail);
-    const hasTrial = (detail.billing_cycles ?? []).some((c) => c.tenure_type === "TRIAL");
+    const trials = (detail.billing_cycles ?? []).filter((c) => c.tenure_type === "TRIAL");
+    const validTrial = trials.length === 1 && trials[0].frequency?.interval_unit === "DAY" &&
+      trials[0].frequency?.interval_count === 14 && trials[0].total_cycles === 1 &&
+      Number(trials[0].pricing_scheme?.fixed_price?.value ?? 0) === 0;
     if (
       !price ||
       price.currency !== CURRENCY ||
       price.value !== Number(plan.price) ||
-      hasTrial
+      (args.trial ? !validTrial : trials.length !== 0) ||
+      Number(detail.payment_preferences?.setup_fee?.value ?? 0) !== 0
     ) {
       fail(
         `El plan existente "${plan.name}" (${match.id}) no coincide con lo esperado ` +
-          `(${plan.price} ${CURRENCY}/mes, sin trial). Desactívalo o renómbralo en PayPal y vuelve a ejecutar.`
+          `(${plan.price} ${CURRENCY}/mes, trial esperado=${args.trial}). Desactívalo o renómbralo en PayPal y vuelve a ejecutar.`
       );
     }
     if (detail.status !== "ACTIVE") {
@@ -289,7 +297,7 @@ async function ensurePlan(productId, plan, existingPlans) {
     "POST",
     "/v1/billing/plans",
     planBody(productId, plan),
-    `agendalo-plan-${plan.key}-${mode}-${plan.price}`
+    `agendalo-plan-${plan.key}-${mode}-${plan.price}${args.trial ? "-trial14" : ""}`
   );
   console.error(`Plan creado: ${created.id} (${plan.name}, ${plan.price} ${CURRENCY}/mes)`);
   return created.id;
@@ -303,7 +311,9 @@ async function main() {
     "plans"
   );
   const lines = [];
-  for (const plan of PLANS) {
+  for (const regular of PLANS) {
+    const plan = args.trial ? { ...regular, name: `${regular.name} - prueba 14 dias`,
+      envVar: `PAYPAL_TRIAL_${regular.key.toUpperCase()}_ID` } : regular;
     const id = await ensurePlan(productId, plan, existingPlans);
     lines.push(`${plan.envVar}=${id}`);
   }

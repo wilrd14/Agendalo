@@ -1,12 +1,13 @@
-﻿import { redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import BusinessSettings from "@/components/settings/business-settings";
 import AvailabilityManager from "@/components/availability/availability-manager";
 import PaymentMethodsManager, {
   type PaymentMethod,
 } from "@/components/settings/payment-methods-manager";
+import DeleteAccount from "@/components/settings/delete-account";
 import CommunicationSettings from "@/components/communication/communication-settings";
-import { getActiveBusinessPlan, getPayPalEligibility } from "@/lib/plans";
+import { getPayPalEligibility } from "@/lib/plans";
 import { getBancoCentralUsdRate } from "@/lib/divisa";
 
 export default async function SettingsPage() {
@@ -40,11 +41,11 @@ export default async function SettingsPage() {
     .select("*")
     .eq("business_id", business.id);
 
-  const [plan, paypalEligibility, todayRate] = await Promise.all([
-    getActiveBusinessPlan(supabase, business.id),
-    getPayPalEligibility(supabase, { id: business.id, created_at: business.created_at }),
+  const [paypalEligibility, todayRate] = await Promise.all([
+    getPayPalEligibility(supabase, business.id),
     getBancoCentralUsdRate(),
   ]);
+  const plan = paypalEligibility.plan;
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -59,7 +60,6 @@ export default async function SettingsPage() {
           businessCurrency={business.currency ?? "DOP"}
           initialMethods={(paymentMethods ?? []) as unknown as PaymentMethod[]}
           plan={plan}
-          paypalAllowed={paypalEligibility.allowed}
           todayRate={todayRate}
           initialDeposit={{
             deposit_required: business.deposit_required ?? false,
@@ -78,6 +78,7 @@ export default async function SettingsPage() {
           initialSmsEnabled={business.sms_reminders_enabled ?? false}
           initialTemplate={business.reminder_message_template ?? null}
         />
+        <DeleteAccount />
       </div>
     </div>
   );

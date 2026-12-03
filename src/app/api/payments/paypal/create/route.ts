@@ -71,6 +71,15 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // El cobro de citas por PayPal requiere Pro vigente.
+    const { allowed } = await getPayPalEligibility(supabase, body.businessId);
+    if (!allowed) {
+      return NextResponse.json(
+        { error: "El pago online por PayPal requiere un plan Pro vigente." },
+        { status: 403 }
+      );
+    }
+
     // Verify the business has PayPal enabled
     const { data: paypalMethod } = await supabase
       .from("business_payment_methods")
@@ -101,27 +110,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "Tipo de cambio no configurado" },
         { status: 400 }
-      );
-    }
-
-    // El cobro online por PayPal es feature exclusiva de Pro (o prueba gratuita).
-    const { data: business } = await supabase
-      .from("businesses")
-      .select("id, created_at")
-      .eq("id", body.businessId)
-      .maybeSingle();
-
-    const eligibility = await getPayPalEligibility(
-      supabase,
-      business ?? { id: body.businessId }
-    );
-    if (!eligibility.allowed) {
-      return NextResponse.json(
-        {
-          error:
-            "El pago online por PayPal es una función del plan Pro. Mejora tu plan para activarlo.",
-        },
-        { status: 403 }
       );
     }
 

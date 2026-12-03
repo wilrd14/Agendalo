@@ -16,13 +16,15 @@ async function cancelSessionAndFindBusiness(sessionId: string | undefined) {
       .from("payment_sessions")
       .update({ status: "cancelled" })
       .eq("id", sessionId)
-      .eq("status", "pending");
+      .eq("status", "pending")
+      .is("paypal_capture_id", null);
     const { data: session } = await supabase
       .from("payment_sessions")
-      .select("business_id")
+      .select("business_id, status, paypal_capture_id")
       .eq("id", sessionId)
       .maybeSingle();
     if (!session?.business_id) return null;
+    if (session.paypal_capture_id || session.status === "completed") return { checkStatus: true as const };
     const { data: biz } = await supabase
       .from("businesses")
       .select("slug, name")
@@ -42,6 +44,11 @@ export default async function PaypalCancelPage({
   const params = await searchParams;
   const business = await cancelSessionAndFindBusiness(params.session);
 
+  if (business && "checkStatus" in business) {
+    return <PublicNotice tone="neutral" title="Consulta el estado de tu pago"
+      description="PayPal ya está procesando esta operación. No vuelvas a pagar antes de consultar el estado."
+      actions={[{ href: `/paypal-return?session=${encodeURIComponent(params.session ?? "")}`, label: "Consultar estado", primary: true }]} />;
+  }
   return (
     <PublicNotice
       tone="neutral"

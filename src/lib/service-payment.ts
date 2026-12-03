@@ -3,7 +3,7 @@ import { capturePaypalOrder, getPaypalOrderCapture } from "@/lib/paypal";
 import { getPayPalEligibility } from "@/lib/plans";
 import { isPastSlot } from "@/lib/availability";
 import { nowInTimezone } from "@/lib/business-time";
-import { resolveSlotEmployee, resolveClientIdByEmail } from "@/lib/booking";
+import { resolveSlotEmployee } from "@/lib/booking";
 import { sendBookingEmail } from "@/lib/appointment-emails";
 
 export interface CaptureResult {
@@ -134,7 +134,6 @@ export async function finalizePaypalPayment(
     if (capture.status !== "COMPLETED") return failure("El pago no se completó.");
   }
 
-  const clientId = slot?.ok ? await resolveClientIdByEmail(supabase, session.client_email, session.client_name) : null;
   // All booking writes are atomic; only the request that booked sends mail.
   const { data: booking, error: commitError } = await supabase.rpc("complete_paypal_booking", {
     p_session_id: session.id,
@@ -142,7 +141,7 @@ export async function finalizePaypalPayment(
     p_capture_id: capture.captureId,
     p_amount_usd: Number(capture.amount.value),
     p_employee_id: slot?.ok ? slot.employeeId : null,
-    p_client_id: clientId,
+    p_client_id: session.verified_client_id ?? null,
     p_bookable: Boolean(slot?.ok),
   }).single<{ outcome: "booked" | "already_completed" | "conflict"; appointment_id: string | null }>();
 

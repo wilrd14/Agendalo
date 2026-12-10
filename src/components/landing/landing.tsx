@@ -258,7 +258,7 @@ export function Landing() {
             ))}
           </div>
           <footer className="foot">
-            <p>Agendalo · Santo Domingo · <Link href="/login">Entrar</Link></p>
+            <p>Agendalo · Santo Domingo · <Link href="/login">Entrar</Link> · <Link href="/terminos">Términos</Link> · <Link href="/privacidad">Privacidad</Link></p>
             <p>
               Hecho por Williams R. Villavizar Hdez.
               {SOCIAL.map((s) => (

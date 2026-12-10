@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -152,6 +153,11 @@ export default function RegisterPage() {
         <Button type="submit" size="lg" className="w-full" disabled={loading}>
           {loading ? "Creando cuenta..." : "Crear cuenta"}
         </Button>
+        <p className="text-xs text-muted-foreground">
+          Al crear tu cuenta aceptas los{" "}
+          <Link href="/terminos" className="underline underline-offset-4">Términos de uso</Link> y la{" "}
+          <Link href="/privacidad" className="underline underline-offset-4">Política de privacidad</Link>.
+        </p>
       </form>
       <AuthSwitch question="¿Ya tienes cuenta?" href="/login" label="Inicia sesión" />
     </>

@@ -17,6 +17,10 @@ export default function PublicLayout({
           >
             Agendalo
           </Link>
+          {" · "}
+          <Link href="/terminos" className="underline-offset-4 hover:underline">Términos</Link>
+          {" · "}
+          <Link href="/privacidad" className="underline-offset-4 hover:underline">Privacidad</Link>
         </p>
       </footer>
     </div>

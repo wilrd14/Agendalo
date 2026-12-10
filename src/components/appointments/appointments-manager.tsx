@@ -38,13 +38,6 @@ interface Service {
   currency: string;
 }
 
-interface Client {
-  id?: string;
-  full_name: string;
-  email: string;
-  phone?: string | null;
-}
-
 interface AppointmentPayment {
   amount: number;
   currency: string;
@@ -57,14 +50,15 @@ interface Appointment {
   id: string;
   business_id: string;
   service_id: string;
-  client_id: string;
   date: string;
   start_time: string;
   end_time: string;
   status: AppointmentStatus;
   notes: string | null;
   services: Service | null;
-  users: Client | null;
+  client_contact_name: string | null;
+  client_contact_email: string | null;
+  client_contact_phone: string | null;
   deposit_amount: number | null;
   deposit_status: DepositStatus | null;
   cancellation_reason?: string | null;
@@ -273,9 +267,9 @@ export default function AppointmentsManager({
     if (!search) return true;
     const q = search.toLowerCase();
     return (
-      a.users?.full_name?.toLowerCase().includes(q) ||
-      a.users?.email?.toLowerCase().includes(q) ||
-      a.users?.phone?.toLowerCase().includes(q) ||
+      a.client_contact_name?.toLowerCase().includes(q) ||
+      a.client_contact_email?.toLowerCase().includes(q) ||
+      a.client_contact_phone?.toLowerCase().includes(q) ||
       a.services?.name?.toLowerCase().includes(q)
     );
   };
@@ -331,7 +325,7 @@ export default function AppointmentsManager({
 
   const describe = (a: Appointment | null) =>
     a
-      ? `${a.services?.name ?? "Servicio"} · ${a.users?.full_name ?? "Cliente"} · ${format(
+      ? `${a.services?.name ?? "Servicio"} · ${a.client_contact_name?.trim() || "Cliente"} · ${format(
           new Date(a.date + "T00:00:00"),
           "EEEE d 'de' MMMM",
           { locale: es }
@@ -504,22 +498,22 @@ export default function AppointmentsManager({
                           </p>
                           <p className="text-sm [overflow-wrap:anywhere]">
                             <span className={cn(!dim && "text-foreground")}>
-                              {appointment.users?.full_name ?? "Cliente"}
+                              {appointment.client_contact_name?.trim() || "Cliente"}
                             </span>
-                            {appointment.users?.email && (
+                            {appointment.client_contact_email && (
                               <span className="text-muted-foreground">
                                 {" · "}
-                                {appointment.users.email}
+                                {appointment.client_contact_email}
                               </span>
                             )}
-                            {appointment.users?.phone && (
+                            {appointment.client_contact_phone && (
                               <span className="text-muted-foreground">
                                 {" · "}
                                 <a
-                                  href={`tel:${appointment.users.phone}`}
+                                  href={`tel:${appointment.client_contact_phone}`}
                                   className="tabular underline"
                                 >
-                                  {appointment.users.phone}
+                                  {appointment.client_contact_phone}
                                 </a>
                               </span>
                             )}

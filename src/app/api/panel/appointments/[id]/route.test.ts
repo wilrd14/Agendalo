@@ -70,7 +70,8 @@ function appointment(overrides: Record<string, any> = {}) {
     deposit_status: null,
     cancel_token: "tok",
     services: { name: "Corte", price: 1000, currency: "DOP" },
-    users: { full_name: "Ana Pérez", email: "ana@example.com" },
+    client_contact_name: "Ana Pérez",
+    client_contact_email: "ana@example.com",
     payments: [],
     ...overrides,
   };
@@ -136,6 +137,18 @@ describe("confirmar y cancelar", () => {
     expect(mail.subject).toMatch(/cancelada/i);
     expect(mail.html).toContain("Se fue la luz &lt;b&gt;");
     expect(mail.html).toContain("/salon-rosa");
+  });
+
+  it.each(["confirm", "cancel"] as const)("does not contact a global profile for a legacy booking (%s)", async (action) => {
+    state.appointment = appointment({
+      client_contact_email: null,
+      client_contact_name: null,
+      users: { full_name: "Perfil global", email: "global@example.com" },
+    });
+    const response = await call({ action });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ emailSent: false });
+    expect(mockSendEmail).not.toHaveBeenCalled();
   });
 
   it("no cancela una cita completada", async () => {

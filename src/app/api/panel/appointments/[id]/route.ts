@@ -10,6 +10,7 @@ import {
   type DepositStatus,
 } from "@/lib/appointment-rules";
 import { sendOwnerActionEmail } from "@/lib/emails/owner-actions";
+import { appointmentRecipient } from "@/lib/booking-contact";
 
 export const dynamic = "force-dynamic";
 
@@ -48,7 +49,8 @@ interface AppointmentRecord {
   deposit_status: DepositStatus | null;
   cancel_token: string | null;
   services: { name: string; price: number; currency: string } | null;
-  users: { full_name: string | null; email: string | null } | null;
+  client_contact_name: string | null;
+  client_contact_email: string | null;
   payments: {
     amount: number;
     currency: string;
@@ -96,7 +98,7 @@ export async function POST(
     const { data: raw, error: loadError } = await admin
       .from("appointments")
       .select(
-        "id, business_id, date, start_time, end_time, status, deposit_amount, deposit_status, cancel_token, services(name, price, currency), users!appointments_client_id_fkey(full_name, email), payments(amount, currency, status, is_deposit)"
+        "id, business_id, date, start_time, end_time, status, deposit_amount, deposit_status, cancel_token, services(name, price, currency), client_contact_name, client_contact_email, payments(amount, currency, status, is_deposit)"
       )
       .eq("id", id)
       .eq("business_id", business.id)
@@ -106,10 +108,11 @@ export async function POST(
 
     const now = nowInTimezone(business.timezone);
     const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+    const recipient = appointmentRecipient(appt.client_contact_email);
     const emailData = {
       businessName: business.name,
       businessPhone: business.phone,
-      clientName: appt.users?.full_name || "Cliente",
+      clientName: appt.client_contact_name?.trim() || "Cliente",
       serviceName: appt.services?.name ?? "Servicio",
       date: appt.date,
       startTime: appt.start_time,
@@ -129,8 +132,8 @@ export async function POST(
       case "confirm": {
         if (appt.status !== "pending") return fail("Solo se confirman citas pendientes", 409);
         await updateAppointment({ status: "confirmed" });
-        const emailSent = appt.users?.email
-          ? await sendOwnerActionEmail(appt.users.email, "confirmed", {
+        const emailSent = recipient
+          ? await sendOwnerActionEmail(recipient, "confirmed", {
               ...emailData,
               cancelUrl: appt.cancel_token ? `${siteUrl}/cancelar/${appt.cancel_token}` : null,
             })
@@ -144,8 +147,8 @@ export async function POST(
         }
         const reason = body.reason || null;
         await updateAppointment({ status: "cancelled", cancellation_reason: reason });
-        const emailSent = appt.users?.email
-          ? await sendOwnerActionEmail(appt.users.email, "cancelled", {
+        const emailSent = recipient
+          ? await sendOwnerActionEmail(recipient, "cancelled", {
               ...emailData,
               reason,
               bookingUrl: business.slug ? `${siteUrl}/${business.slug}` : null,

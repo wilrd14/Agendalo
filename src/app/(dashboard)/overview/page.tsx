@@ -22,7 +22,7 @@ interface OverviewAppointment {
   deposit_amount: number | null;
   deposit_status: string | null;
   services: { name: string | null; price: number | null; currency: string | null } | null;
-  users: { full_name: string | null } | null;
+  client_contact_name: string | null;
 }
 
 function dayFromIso(date: string) {
@@ -55,7 +55,7 @@ export default async function OverviewPage() {
     supabase
       .from("appointments")
       .select(
-        "id, date, start_time, end_time, status, employee_id, deposit_amount, deposit_status, services(name, price, currency), users!appointments_client_id_fkey(full_name)"
+        "id, date, start_time, end_time, status, employee_id, deposit_amount, deposit_status, services(name, price, currency), client_contact_name"
       )
       .eq("business_id", business.id)
       .order("date", { ascending: true })
@@ -167,7 +167,7 @@ export default async function OverviewPage() {
                   {next.services?.name ?? "Servicio"}
                 </p>
                 <p className="font-display text-4xl md:text-5xl text-foreground/75 [overflow-wrap:anywhere]">
-                  {next.users?.full_name ?? "Cliente"}
+                  {next.client_contact_name?.trim() || "Cliente"}
                 </p>
                 <p className="font-display text-5xl md:text-6xl tabular">
                   {dayWord(next.date)}{" "}
@@ -282,7 +282,7 @@ export default async function OverviewPage() {
                         {appt.services?.name ?? "Servicio"}
                       </span>
                       <span className="block truncate text-sm text-muted-foreground">
-                        {appt.users?.full_name ?? "Cliente"}
+                        {appt.client_contact_name?.trim() || "Cliente"}
                         {appt.employee_id && employeeName.get(appt.employee_id)
                           ? ` · con ${employeeName.get(appt.employee_id)}`
                           : ""}
@@ -332,7 +332,7 @@ export default async function OverviewPage() {
                         </span>
                         <span className="min-w-0 truncate">
                           <span className="font-medium">
-                            {appt.users?.full_name ?? "Cliente"}
+                            {appt.client_contact_name?.trim() || "Cliente"}
                           </span>
                           <span className="text-muted-foreground">
                             {" · "}
@@ -373,7 +373,7 @@ export default async function OverviewPage() {
                       >
                         <span className="min-w-0">
                           <span className="block truncate font-medium">
-                            {appt.users?.full_name ?? "Cliente"}
+                            {appt.client_contact_name?.trim() || "Cliente"}
                           </span>
                           <span className="block truncate text-muted-foreground">
                             {label} · {dayWord(appt.date)}{" "}

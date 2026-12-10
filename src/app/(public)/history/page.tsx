@@ -22,6 +22,7 @@ export default async function HistoryPage() {
     .from("appointments")
     .select("id, business_id, date, start_time, end_time, status, cancel_token, services(name)")
     .eq("client_id", user.id)
+    .eq("client_identity_verified", true)
     .order("date", { ascending: false });
 
   const businessIds = [...new Set((appointments ?? []).map(({ business_id }) => business_id))];

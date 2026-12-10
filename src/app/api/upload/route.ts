@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { publicUrl } from "@/lib/storage";
 import { randomUUID } from "crypto";
+import { imageExtensions, matchesImageType, readBoundedMultipart, UploadLimitError } from "@/lib/image-upload";
 
-const ALLOWED_MIME = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
 const MAX_SIZE = 5 * 1024 * 1024; // 5 MB
 
 export async function POST(req: NextRequest) {
@@ -17,7 +18,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "No autorizado" }, { status: 401 });
     }
 
-    const formData = await req.formData();
+    let formData: FormData;
+    try {
+      formData = await readBoundedMultipart(req, MAX_SIZE + 64 * 1024);
+    } catch (err) {
+      if (err instanceof UploadLimitError) {
+        return NextResponse.json({ error: "La carga supera el límite permitido" }, { status: 413 });
+      }
+      return NextResponse.json({ error: "Carga de imagen inválida" }, { status: 400 });
+    }
     const file = formData.get("file");
     const businessId = formData.get("businessId");
 
@@ -33,7 +42,7 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    if (!ALLOWED_MIME.includes(file.type)) {
+    if (!Object.hasOwn(imageExtensions, file.type)) {
       return NextResponse.json(
         { error: "Tipo de imagen no permitido" },
         { status: 400 }
@@ -61,12 +70,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const ext = file.type.split("/")[1];
+    const ext = imageExtensions[file.type];
     const filename = `${randomUUID()}.${ext}`;
     const path = `businesses/${businessId}/${filename}`;
 
     const serviceClient = createServiceClient();
     const arrayBuffer = await file.arrayBuffer();
+    if (!matchesImageType(file.type, new Uint8Array(arrayBuffer))) {
+      return NextResponse.json({ error: "El contenido no coincide con el formato de imagen" }, { status: 400 });
+    }
 
     const { error: uploadError } = await serviceClient.storage
       .from("business-assets")
@@ -84,8 +96,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ url: publicUrl(path) });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Error al subir imagen";
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error("image_upload_unexpected", err instanceof Error ? err.name : "unknown");
+    return NextResponse.json({ error: "No se pudo subir la imagen" }, { status: 500 });
   }
 }

@@ -64,6 +64,7 @@ const session = {
   service_id: "svc-1",
   client_email: "cliente@example.com",
   client_name: "Cliente Test",
+  verified_client_id: null,
   appointment_date: futureDate,
   start_time: "10:00",
   end_time: "11:00",
@@ -467,7 +468,7 @@ describe("finalizePaypalPayment", () => {
     });
   });
 
-  it("pasa el empleado de la sesión a la cita, guarda el teléfono y avisa del depósito", async () => {
+  it("pasa el empleado de la sesión a la cita, no cambia el teléfono del perfil y avisa del depósito", async () => {
     const apptInsert = vi.fn().mockResolvedValue({ data: { id: "appt-9" }, error: null });
     const phoneOr = vi.fn().mockResolvedValue({ data: null, error: null });
     let apptPayload: any = null;
@@ -477,6 +478,7 @@ describe("finalizePaypalPayment", () => {
           data: {
             ...session,
             employee_id: "emp-ana",
+            verified_client_id: "verified-account",
             client_phone: "809-555-0101",
             session_type: "deposit",
             amount_dop: 200,
@@ -525,10 +527,11 @@ describe("finalizePaypalPayment", () => {
     expect(result.success).toBe(true);
     expect(apptPayload).toMatchObject({
       employee_id: "emp-ana",
+      client_id: "verified-account",
       deposit_amount: 200,
       deposit_status: "paid",
     });
-    expect(phoneOr).toHaveBeenCalledWith("phone.is.null,phone.eq.");
+    expect(phoneOr).not.toHaveBeenCalled();
     expect(mockSendEmail).toHaveBeenCalledWith(expect.anything(), "appt-9", {
       kind: "deposit",
       usd: 3.33,
@@ -625,14 +628,16 @@ describe("finalizePaypalPayment", () => {
     expect(mockCapture).not.toHaveBeenCalled();
   });
 
-  it("crea el usuario cliente vía admin si no existe", async () => {
+  it("finaliza una reserva de invitado sin consultar ni crear un perfil global", async () => {
+    const clientLookup = vi.fn().mockResolvedValue({ data: { id: "unconfirmed-profile" }, error: null });
+    const apptInsert = vi.fn().mockResolvedValue({ data: { id: "appt-2" }, error: null });
     setQueries({
       payment_sessions: {
         maybeSingle: vi.fn().mockResolvedValue({ data: session, error: null }),
         update: vi.fn().mockResolvedValue({ data: null, error: null }),
       },
       users: {
-        maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+        maybeSingle: clientLookup,
       },
       services: {
         maybeSingle: vi.fn().mockResolvedValue({ data: { name: "Consulta" }, error: null }),
@@ -641,17 +646,14 @@ describe("finalizePaypalPayment", () => {
         maybeSingle: vi.fn().mockResolvedValue({ data: { name: "Mi Negocio" }, error: null }),
       },
       appointments: {
-        insert: vi.fn().mockResolvedValue({ data: { id: "appt-2" }, error: null }),
+        insert: apptInsert,
       },
       payments: {
         insert: vi.fn().mockResolvedValue({ data: null, error: null }),
       },
     });
 
-    mockCreateUser.mockResolvedValueOnce({
-      data: { user: { id: "new-user-1" } },
-      error: null,
-    });
+
     mockCapture.mockResolvedValueOnce({
       captureId: "CAP-2",
       status: "COMPLETED",
@@ -661,7 +663,9 @@ describe("finalizePaypalPayment", () => {
     const result = await finalizePaypalPayment("sess-1", "ORD-X");
 
     expect(result.success).toBe(true);
-    expect(mockCreateUser).toHaveBeenCalledTimes(1);
+    expect(mockCreateUser).not.toHaveBeenCalled();
+    expect(clientLookup).not.toHaveBeenCalled();
+    expect(apptInsert).toHaveBeenCalledOnce();
   });
 
   it("devuelve un error recuperable si falla la transacción de reserva", async () => {

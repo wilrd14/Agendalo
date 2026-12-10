@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { randomUUID } from "crypto";
-import { createClient, createServiceClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/supabase/server";
 import { getClientIp, isRateLimited } from "@/lib/rate-limit";
 import { nowInTimezone } from "@/lib/business-time";
 import {
@@ -18,9 +18,9 @@ import { getActiveBusinessPlan, isProPlan } from "@/lib/plans";
 import {
   getBookableEmployees,
   resolveSlotEmployee,
-  resolveClientIdByEmail,
   saveClientPhoneIfEmpty,
 } from "@/lib/booking";
+import { BOOKING_EMAIL_MISMATCH, getBookingIdentity } from "@/lib/booking-identity";
 import { sendBookingEmail } from "@/lib/appointment-emails";
 
 export const dynamic = "force-dynamic";
@@ -58,19 +58,6 @@ function genericError(prefix: string, err: unknown): string {
   const errorId = Date.now().toString(36);
   console.error(`${prefix} [${errorId}]`, err);
   return `No se pudo reservar la cita, intenta de nuevo. (ref: ${errorId})`;
-}
-
-/** Usuario con sesión (cookie), si lo hay. Nunca lanza. */
-async function getSessionUserId(): Promise<string | null> {
-  try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    return user?.id ?? null;
-  } catch {
-    return null;
-  }
 }
 
 export async function POST(req: NextRequest) {
@@ -186,14 +173,8 @@ export async function POST(req: NextRequest) {
     }
     const employeeId = slot.employeeId;
 
-    // Cliente: el de la sesión; si no hay, el usuario con ese email (cliente
-    // recurrente sin sesión); si no existe, se crea.
-    const clientId =
-      (await getSessionUserId()) ??
-      (await resolveClientIdByEmail(supabase, body.clientEmail, body.clientName));
-    if (!clientId) {
-      return jsonError(genericError("appointments/create: client not resolved", null), 500);
-    }
+    const identity = await getBookingIdentity(body.clientEmail);
+    if (!identity.allowed) return jsonError(BOOKING_EMAIL_MISMATCH, 403);
 
     const { data: appointment, error: insertError } = await supabase
       .from("appointments")
@@ -201,7 +182,11 @@ export async function POST(req: NextRequest) {
         business_id: body.businessId,
         service_id: service.id,
         employee_id: employeeId,
-        client_id: clientId,
+        client_id: identity.clientId,
+        client_identity_verified: identity.clientId !== null,
+        client_contact_name: body.clientName,
+        client_contact_email: identity.email,
+        client_contact_phone: body.clientPhone?.trim() || null,
         date: body.date,
         start_time: body.startTime,
         end_time: endTime,
@@ -221,8 +206,9 @@ export async function POST(req: NextRequest) {
       return jsonError(genericError("appointments/create: insert failed", insertError), 500);
     }
 
-    // El teléfono que escribió al reservar queda en su perfil si no tenía.
-    await saveClientPhoneIfEmpty(supabase, clientId, body.clientPhone);
+    if (identity.clientId) {
+      await saveClientPhoneIfEmpty(supabase, identity.clientId, body.clientPhone);
+    }
 
     // Correo «Recibimos tu reserva» (best-effort): destinatario y contenido
     // salen de la cita guardada, no del navegador.

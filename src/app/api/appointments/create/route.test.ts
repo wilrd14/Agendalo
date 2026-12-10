@@ -115,6 +115,7 @@ beforeEach(() => {
   updates.current = [];
   mockSendBookingEmail.mockClear();
   mockGetUser.mockResolvedValue({ data: { user: null } });
+  mockCreateUser.mockClear();
   mockCreateUser.mockResolvedValue({ data: { user: { id: "new-user" } }, error: null });
 });
 
@@ -132,7 +133,11 @@ describe("POST /api/appointments/create", () => {
     expect(inserted.current).toMatchObject({
       business_id: BIZ,
       service_id: SVC,
-      client_id: "new-user",
+      client_id: null,
+      client_identity_verified: false,
+      client_contact_name: "Cliente Test",
+      client_contact_email: "cliente@example.com",
+      client_contact_phone: null,
       employee_id: null,
       date: DATE,
       start_time: "10:00",
@@ -150,12 +155,44 @@ describe("POST /api/appointments/create", () => {
     });
   });
 
-  it("guarda el teléfono en users.phone solo si estaba vacío", async () => {
+  it("guarda el teléfono de la cuenta verificada si estaba vacío", async () => {
+    mockGetUser.mockResolvedValue({ data: { user: {
+      id: "user-sesion", email: "cliente@example.com", email_confirmed_at: "2026-12-01",
+    } } });
     const res = await POST(request({ clientPhone: " 809-555-0101 " }));
     expect(res.status).toBe(201);
     const phoneUpdate = updates.current.find((u) => u.table === "users");
     expect(phoneUpdate?.payload).toEqual({ phone: "809-555-0101" });
     expect(phoneUpdate?.or).toBe("phone.is.null,phone.eq.");
+  });
+
+  it("una reserva de invitado guarda el teléfono en la reserva, no en el perfil", async () => {
+    const res = await POST(request({ clientPhone: "809-555-0101" }));
+    expect(res.status).toBe(201);
+    expect(inserted.current.client_contact_phone).toBe("809-555-0101");
+    expect(mockCreateUser).not.toHaveBeenCalled();
+    expect(updates.current.find((u) => u.table === "users")).toBeUndefined();
+  });
+
+  it("una sesión sin correo verificado no confirma la reserva", async () => {
+    mockGetUser.mockResolvedValue({ data: { user: {
+      id: "user-sesion", email: "cliente@example.com", email_confirmed_at: null,
+    } } });
+    const res = await POST(request({ clientPhone: "809-555-0101" }));
+    expect(res.status).toBe(403);
+    expect(inserted.current).toBeNull();
+    expect(updates.current).toEqual([]);
+  });
+
+  it("una sesión con otro correo no sustituye la cuenta de la reserva", async () => {
+    mockGetUser.mockResolvedValue({ data: { user: {
+      id: "user-sesion", email: "otro@example.com", email_confirmed_at: "2026-12-01",
+    } } });
+    const res = await POST(request({ clientPhone: "809-555-0101" }));
+    expect(res.status).toBe(403);
+    expect(inserted.current).toBeNull();
+    expect(updates.current).toEqual([]);
+    expect(mockCreateUser).not.toHaveBeenCalled();
   });
 
   it("sin teléfono no toca el perfil del cliente", async () => {
@@ -169,19 +206,22 @@ describe("POST /api/appointments/create", () => {
     expect(mockSendBookingEmail).not.toHaveBeenCalled();
   });
 
-  it("cliente recurrente sin sesión: usa el id existente y no crea cuenta", async () => {
+  it("cliente recurrente sin sesión: conserva sus contactos sin vincular una cuenta", async () => {
     tables.current = baseTables({ users: { row: { id: "client-existente" } } });
     const res = await POST(request({}));
     expect(res.status).toBe(201);
-    expect(inserted.current.client_id).toBe("client-existente");
+    expect(inserted.current.client_id).toBeNull();
+    expect(inserted.current.client_identity_verified).toBe(false);
+    expect(inserted.current.client_contact_email).toBe("cliente@example.com");
     expect(mockCreateUser).not.toHaveBeenCalled();
   });
 
   it("con sesión usa el usuario de la sesión", async () => {
-    mockGetUser.mockResolvedValue({ data: { user: { id: "user-sesion" } } });
+    mockGetUser.mockResolvedValue({ data: { user: { id: "user-sesion", email: "cliente@example.com", email_confirmed_at: "2026-12-01" } } });
     const res = await POST(request({}));
     expect(res.status).toBe(201);
     expect(inserted.current.client_id).toBe("user-sesion");
+    expect(inserted.current.client_identity_verified).toBe(true);
     expect(mockCreateUser).not.toHaveBeenCalled();
   });
 

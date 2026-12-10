@@ -1,0 +1,134 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-04T19:10:00Z",
+  "title": "Design System: Agendalo",
+  "extensions": {
+    "colorMeta": {
+      "pink": { "role": "primary", "displayName": "Rosa Fluorescente", "canonical": "#ff3d7f", "tonalRamp": ["#4a0a20", "#7a1236", "#b01b4e", "#e82a6b", "#ff3d7f", "#ff7aa6", "#ffb3cb", "#ffe3ec"] },
+      "pink-press": { "role": "primary", "displayName": "Rosa Prensado", "canonical": "#e82a6b" },
+      "marker": { "role": "secondary", "displayName": "Amarillo Resaltador", "canonical": "#ffe14d", "tonalRamp": ["#4a3f00", "#7a6900", "#b39a00", "#e6c600", "#ffe14d", "#ffea80", "#fff2b3", "#fffae0"] },
+      "ink": { "role": "neutral", "displayName": "Tinta", "canonical": "#141414", "tonalRamp": ["#141414", "#262626", "#3a3a3a", "#55554f", "#8a8a83", "#c4c4bd", "#e2e2dc", "#f2f3f3"] },
+      "paper": { "role": "neutral", "displayName": "Papel", "canonical": "#f2f3f3" },
+      "card": { "role": "neutral", "displayName": "Blanco de Tarjeta", "canonical": "#ffffff" },
+      "tone-1": { "role": "neutral", "displayName": "Tono 1", "canonical": "#ecece7" },
+      "tone-2": { "role": "neutral", "displayName": "Tono 2", "canonical": "#e2e2dc" },
+      "input-stroke": { "role": "neutral", "displayName": "Trazo de Campo", "canonical": "#cfcfc8" },
+      "muted-ink": { "role": "neutral", "displayName": "Tinta Apagada", "canonical": "#55554f" },
+      "destructive": { "role": "neutral", "displayName": "Rojo Error", "canonical": "#c8102e" },
+      "sidebar-ink-raised": { "role": "neutral", "displayName": "Tinta Elevada", "canonical": "#262626" },
+      "sidebar-text": { "role": "neutral", "displayName": "Texto de Barra", "canonical": "#f6f6f3" }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display (tipo de madera)", "purpose": "Lo que el afiche anuncia: nombres, servicios, fechas, horas, montos y titulares. Clase .font-display." },
+      "headline": { "displayName": "Headline", "purpose": "Encabezados de página del panel y del paso de reserva." },
+      "title": { "displayName": "Title", "purpose": "Leyendas de grupos y títulos de tarjeta." },
+      "body": { "displayName": "Body", "purpose": "Texto corrido y campos." },
+      "label": { "displayName": "Label", "purpose": "Botones, navegación y metadatos; tamaño más usado del panel." }
+    },
+    "shadows": [],
+    "motion": [
+      { "name": "reprint", "value": "420ms cubic-bezier(0.16, 1, 0.3, 1); translateY(12px) + opacity; stagger 60ms", "purpose": "Reimpresión del afiche al cambiar servicio/día/hora y al confirmar. Desactivada con prefers-reduced-motion." },
+      { "name": "reveal", "value": "600ms cubic-bezier(0.16, 1, 0.3, 1); translateY(24px) + opacity; stagger 80ms", "purpose": "Entrada de secciones de la landing al hacer scroll." },
+      { "name": "state", "value": "150ms; background-color, color, transform", "purpose": "Hover y press de botones y opciones." }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "1024px" },
+      { "name": "page-max", "value": "1440px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Botón primario",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "La acción principal de la vista: rosa con texto tinta, esquinas rectas.",
+      "html": "<button class=\"ds-btn-primary\">Empieza gratis</button>",
+      "css": ".ds-btn-primary { font-family: Archivo, ui-sans-serif, system-ui, sans-serif; font-weight: 600; font-size: 0.875rem; height: 40px; padding: 0 16px; background: var(--pink, #ff3d7f); color: var(--ink, #141414); border: 1px solid transparent; border-radius: 0; cursor: pointer; transition: background-color 150ms, transform 150ms; } .ds-btn-primary:hover { background: var(--pink-press, #e82a6b); } .ds-btn-primary:active { transform: translateY(1px); } .ds-btn-primary:focus-visible { outline: 3px solid var(--ink, #141414); outline-offset: 2px; }"
+    },
+    {
+      "name": "Botón outline",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "Alternativa secundaria; se invierte a tinta en hover.",
+      "html": "<button class=\"ds-btn-outline\">Cambiar a Basic</button>",
+      "css": ".ds-btn-outline { font-family: Archivo, ui-sans-serif, system-ui, sans-serif; font-weight: 600; font-size: 0.875rem; height: 40px; padding: 0 16px; background: transparent; color: var(--ink, #141414); border: 1px solid rgba(20,20,20,0.8); border-radius: 0; cursor: pointer; transition: background-color 150ms, color 150ms; } .ds-btn-outline:hover { background: var(--ink, #141414); color: var(--paper, #f2f3f3); } .ds-btn-outline:focus-visible { outline: 3px solid var(--ink, #141414); outline-offset: 2px; }"
+    },
+    {
+      "name": "Campo de texto",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Blanco, borde fino, foco en tinta, cursor rosa.",
+      "html": "<label class=\"ds-field\"><span>Nombre completo</span><input class=\"ds-input\" placeholder=\"María Pérez\"></label>",
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 8px; font-family: Archivo, ui-sans-serif, system-ui, sans-serif; font-size: 1rem; color: #141414; } .ds-input { height: 40px; padding: 4px 12px; font: inherit; background: #ffffff; color: #141414; border: 1px solid #cfcfc8; border-radius: 0; caret-color: #ff3d7f; outline: none; transition: border-color 150ms; } .ds-input::placeholder { color: #55554f; } .ds-input:focus-visible { border-color: #141414; outline: 2px solid #141414; }"
+    },
+    {
+      "name": "Chips de hora",
+      "kind": "chip",
+      "refersTo": "chip-choice",
+      "description": "Rejilla de horas que se tocan; la elegida en rosa.",
+      "html": "<div class=\"ds-times\"><button class=\"ds-time\">14:30</button><button class=\"ds-time\" aria-pressed=\"true\">15:30</button><button class=\"ds-time\">16:00</button></div>",
+      "css": ".ds-times { display: grid; grid-template-columns: repeat(3, 96px); gap: 4px; background: #f2f3f3; padding: 4px; } .ds-time { min-height: 48px; font-family: Archivo, ui-sans-serif, system-ui, sans-serif; font-weight: 700; font-size: 1.125rem; font-variant-numeric: tabular-nums; background: #ffffff; color: #141414; border: 0; border-radius: 0; cursor: pointer; transition: background-color 150ms; } .ds-time:hover { background: #ecece7; } .ds-time[aria-pressed=\"true\"] { background: #ff3d7f; color: #141414; } .ds-time:focus-visible { outline: 3px solid #141414; outline-offset: 2px; }"
+    },
+    {
+      "name": "Tile de día",
+      "kind": "chip",
+      "refersTo": "chip-choice-selected",
+      "description": "Día como pieza de afiche: abreviatura, número en display y mes; el seleccionado en tinta.",
+      "html": "<div class=\"ds-days\"><button class=\"ds-day\" aria-pressed=\"true\"><span>Mié</span><b>4</b><span>Nov</span></button><button class=\"ds-day\"><span>Jue</span><b>5</b><span>Nov</span></button></div>",
+      "css": ".ds-days { display: flex; gap: 4px; } .ds-day { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 68px; min-height: 84px; gap: 2px; font-family: Archivo, ui-sans-serif, system-ui, sans-serif; font-size: 0.75rem; font-weight: 600; background: #ffffff; color: #141414; border: 0; border-radius: 0; cursor: pointer; transition: background-color 150ms; } .ds-day b { font-weight: 900; font-variation-settings: 'wdth' 62; font-size: 2.25rem; line-height: 0.88; } .ds-day:hover { background: #ecece7; } .ds-day[aria-pressed=\"true\"] { background: #141414; color: #f2f3f3; } .ds-day:focus-visible { outline: 3px solid #141414; outline-offset: 2px; }"
+    },
+    {
+      "name": "Barra lateral del panel",
+      "kind": "nav",
+      "refersTo": "nav-sidebar",
+      "description": "Tinta con ítem activo en rosa.",
+      "html": "<nav class=\"ds-nav\"><div class=\"ds-nav-brand\">AGENDALO</div><a class=\"ds-nav-item\" href=\"#\">Inicio</a><a class=\"ds-nav-item\" aria-current=\"page\" href=\"#\">Facturación</a><a class=\"ds-nav-item\" href=\"#\">Configuración</a></nav>",
+      "css": ".ds-nav { display: flex; flex-direction: column; gap: 2px; width: 256px; padding: 24px 12px; background: #141414; font-family: Archivo, ui-sans-serif, system-ui, sans-serif; } .ds-nav-brand { font-weight: 900; font-variation-settings: 'wdth' 62; font-size: 1.75rem; color: #f6f6f3; padding: 0 12px 16px; } .ds-nav-item { padding: 10px 12px; font-size: 15px; color: rgba(246,246,243,0.75); text-decoration: none; transition: background-color 150ms, color 150ms; } .ds-nav-item:hover { background: #262626; color: #f6f6f3; } .ds-nav-item[aria-current=\"page\"] { background: #ff3d7f; color: #141414; font-weight: 600; } .ds-nav-item:focus-visible { outline: 3px solid #ff3d7f; outline-offset: 2px; }"
+    },
+    {
+      "name": "Afiche de cita",
+      "kind": "custom",
+      "refersTo": "card",
+      "description": "Componente insignia: la cita impresa en display, con un solo dato resaltado.",
+      "html": "<article class=\"ds-poster\"><p class=\"ds-poster-k\">Servicio</p><p class=\"ds-poster-v\">Corte clásico</p><p class=\"ds-poster-k\">Día</p><p class=\"ds-poster-v\">Viernes 6 nov</p><p class=\"ds-poster-k\">Hora</p><p class=\"ds-poster-v\"><mark>13:00</mark></p></article>",
+      "css": ".ds-poster { background: #ff3d7f; color: #141414; padding: 24px; width: 320px; font-family: Archivo, ui-sans-serif, system-ui, sans-serif; } .ds-poster-k { margin: 0; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; } .ds-poster-v { margin: 0 0 12px; font-weight: 900; font-variation-settings: 'wdth' 62; text-transform: uppercase; font-size: 3rem; line-height: 0.88; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; } .ds-poster mark { background: #ffe14d; color: #141414; padding-inline: 0.12em; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "El afiche de fiesta",
+    "overview": "Cada cita es un afiche de baile dominicano pegado en un poste: qué, quién, cuándo y dónde, impreso en grande con tipo de madera condensado sobre papel. Ese afiche es la unidad de todo el producto. La landing lo anuncia, la reserva pública lo deja armar al cliente (y su confirmación es su propio afiche) y en el panel la próxima cita es el afiche de hoy. Un solo mundo visual para las tres superficies.\n\nEl sistema es plano y tipográfico. La jerarquía viene del tamaño y el peso del tipo, no de cajas ni sombras: papel frío, tinta negra, un rosa fluorescente como único color de acción y un amarillo resaltador que marca el único dato que importa en cada vista. Las superficies se separan por saltos de tono, nunca por sombras ni degradados, y las esquinas son siempre rectas. En el panel (Operate), el carácter vive en los detalles precisos: la barra lateral de tinta, el ítem activo en rosa y los números grandes en display. La densidad es la de una herramienta de trabajo, no la de un cartel.\n\nEste mundo reemplazó en noviembre de 2026 la identidad anterior (esmeralda + azul, SaaS de reservas estándar con capturas del dashboard y filas de tarjetas con iconos). Esa identidad es la anti-referencia.",
+    "keyCharacteristics": [
+      "Papel, tinta y un solo color de acción; el amarillo, una vez por vista.",
+      "Display en Archivo condensado (wdth 62, peso 900, mayúsculas) contra UI en Archivo normal (wdth 100).",
+      "Esquinas cuadradas (0px) en todo. Sin sombras en reposo. Sin degradados.",
+      "Profundidad por tono: papel → tono 1 → tono 2 → blanco de tarjeta.",
+      "Movimiento mínimo: la «reimpresión» (líneas que suben 12px con opacidad, escalonadas)."
+    ],
+    "rules": [
+      { "name": "La Regla de la Única Tinta de Acción", "body": "El rosa significa «haz esto». No se usa como decoración en el panel, ni para estados, ni para gráficos de adorno.", "section": "colors" },
+      { "name": "La Regla del Resaltador Único", "body": "El amarillo aparece una sola vez por vista, sobre el dato que más importa. Si hay dos cosas en amarillo, ninguna está resaltada.", "section": "colors" },
+      { "name": "La Regla de la Tinta sobre Rosa", "body": "Todo texto o icono sobre rosa va en tinta (#141414). Nunca blanco.", "section": "colors" },
+      { "name": "La Regla del Tipo de Madera", "body": "El display es solo para lo que el afiche anuncia: nombres, servicios, fechas, horas, montos y titulares. Nunca para párrafos, etiquetas de formulario ni botones.", "section": "typography" },
+      { "name": "La Regla de los Números Alineados", "body": "Horas, montos y fechas usan cifras tabulares para que las columnas y los afiches no bailen al cambiar.", "section": "typography" },
+      { "name": "La Regla del Papel Plano", "body": "Ninguna superficie en reposo lleva box-shadow ni degradado. Si algo necesita destacar, cambia de tono o de tamaño de tipo.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do usar el rosa solo para la acción principal o el estado activo de la vista, siempre con texto tinta.",
+      "Do marcar con amarillo (.marker) un solo dato por vista: la hora elegida, la fecha que importa o el total.",
+      "Do escribir nombres, servicios, fechas, horas y montos en display (.font-display) y todo lo demás en Archivo a ancho normal.",
+      "Do separar superficies por tono (papel, tono 1, tono 2, blanco) y por saltos de 1–4px de papel.",
+      "Do mantener alturas táctiles de 44px o más en las opciones de la reserva y márgenes de 16px en móvil sin scroll horizontal.",
+      "Do usar cifras tabulares en horas, fechas y montos, con la moneda siempre visible (RD$ / US$)."
+    ],
+    "donts": [
+      "Don't usar esquinas redondeadas, sombras en reposo ni degradados.",
+      "Don't volver a la identidad anterior: verde esmeralda + azul, hero con captura del dashboard o filas de tarjetas con iconos.",
+      "Don't poner texto blanco sobre rosa.",
+      "Don't usar dos resaltados amarillos en la misma vista ni usar el amarillo como fondo decorativo en el panel.",
+      "Don't usar el display condensado para párrafos, etiquetas de formulario o botones.",
+      "Don't introducir otra familia tipográfica ni otro color de acción. El token brand-blue y el tema .dark existen en globals.css, pero no se usan ni se activan: no los uses sin decidirlo antes."
+    ]
+  }
+}

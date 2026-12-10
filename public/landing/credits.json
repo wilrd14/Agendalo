@@ -1,0 +1,18 @@
+[
+  {
+    "file": "public/landing/calle-las-damas.webp",
+    "title": "Calle las Damas, Santo Domingo, Zona Colonial",
+    "license": "CC0",
+    "creditRequired": false,
+    "page": "https://commons.wikimedia.org/wiki/File:Calle_las_Damas,_Santo_Domingo,_Zona_Colonial.jpg",
+    "notes": "Redimensionada a 1600px y convertida a webp."
+  },
+  {
+    "file": "public/landing/calle-dominicana-esquina.webp",
+    "title": "Dominican Republic Neighborhoods Street View (Zona Colonial)",
+    "license": "Public domain (PD-author-FlickrPDM)",
+    "creditRequired": false,
+    "page": "https://commons.wikimedia.org/wiki/File:Dominican_Republic_Neighborhoods_Street_View.jpg",
+    "notes": "Redimensionada a 1600px y convertida a webp."
+  }
+]

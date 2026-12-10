@@ -1,12 +1,14 @@
-﻿import { redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import BusinessSettings from "@/components/settings/business-settings";
 import AvailabilityManager from "@/components/availability/availability-manager";
 import PaymentMethodsManager, {
   type PaymentMethod,
 } from "@/components/settings/payment-methods-manager";
+import DeleteAccount from "@/components/settings/delete-account";
 import CommunicationSettings from "@/components/communication/communication-settings";
-import { getActiveBusinessPlan } from "@/lib/plans";
+import { getPayPalEligibility } from "@/lib/plans";
+import { getBancoCentralUsdRate } from "@/lib/divisa";
 
 export default async function SettingsPage() {
   const supabase = await createClient();
@@ -26,31 +28,39 @@ export default async function SettingsPage() {
     redirect("/onboarding");
   }
 
+  // Solo el horario del negocio: los horarios propios de empleados se
+  // editan en Empleados.
   const { data: availability } = await supabase
     .from("availability")
     .select("*")
-    .eq("business_id", business.id);
+    .eq("business_id", business.id)
+    .is("employee_id", null);
 
   const { data: paymentMethods } = await supabase
     .from("business_payment_methods")
     .select("*")
     .eq("business_id", business.id);
 
-  const plan = await getActiveBusinessPlan(supabase, business.id);
+  const [paypalEligibility, todayRate] = await Promise.all([
+    getPayPalEligibility(supabase, business.id),
+    getBancoCentralUsdRate(),
+  ]);
+  const plan = paypalEligibility.plan;
 
   return (
-    <div>
+    <div className="mx-auto max-w-6xl">
       <div className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Configuración</h1>
-        <p className="text-sm text-muted-foreground">Datos del negocio, horarios y métodos de pago</p>
+        <h1 className="font-display text-5xl md:text-6xl text-foreground">Configuración</h1>
+        <p className="mt-2 text-sm text-muted-foreground">Datos del negocio, horarios y métodos de pago</p>
       </div>
-      <div className="space-y-6">
+      <div className="space-y-10">
         <BusinessSettings business={business} />
         <PaymentMethodsManager
           businessId={business.id}
           businessCurrency={business.currency ?? "DOP"}
           initialMethods={(paymentMethods ?? []) as unknown as PaymentMethod[]}
           plan={plan}
+          todayRate={todayRate}
           initialDeposit={{
             deposit_required: business.deposit_required ?? false,
             deposit_type: (business.deposit_type as "percentage" | "fixed") ?? "percentage",
@@ -68,6 +78,7 @@ export default async function SettingsPage() {
           initialSmsEnabled={business.sms_reminders_enabled ?? false}
           initialTemplate={business.reminder_message_template ?? null}
         />
+        <DeleteAccount />
       </div>
     </div>
   );

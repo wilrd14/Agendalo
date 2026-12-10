@@ -16,6 +16,12 @@ const eslintConfig = defineConfig([
     "supabase/functions/**",
     // Coverage output (generated)
     "coverage/**",
+    // Agent worktrees (separate checkouts with their own node_modules)
+    ".claude/**",
+    // Engine scrollcraft copiado tal cual (script clásico, no se edita)
+    "src/components/landing/scrollcraft.js",
+    // Prototipos de scroll-craft (ignorados por git)
+    "scrollcraft/**",
   ]),
   {
     // Test files commonly use `any` in mocks/assertions.

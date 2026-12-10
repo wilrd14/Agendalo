@@ -3,8 +3,11 @@ import { z } from "zod";
 import { createServiceClient } from "@/lib/supabase/server";
 import { createPaypalOrder } from "@/lib/paypal";
 import { getPayPalEligibility } from "@/lib/plans";
-import { getClientIp } from "@/lib/rate-limit";
+import { getClientIp, isRateLimited } from "@/lib/rate-limit";
+import { resolveConversionRate } from "@/lib/divisa";
 import { randomUUID } from "crypto";
+import { resolveSlotEmployee } from "@/lib/booking";
+import { BOOKING_EMAIL_MISMATCH, getBookingIdentity } from "@/lib/booking-identity";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +18,7 @@ const RATE_LIMIT_WINDOW_MINUTES = 10;
 const bodySchema = z.object({
   businessId: z.string().uuid(),
   serviceId: z.string().uuid(),
+  employeeId: z.string().uuid().nullish(),
   serviceName: z.string().min(1).max(200),
   clientName: z.string().max(200).optional().default(""),
   clientEmail: z.string().email().max(320),
@@ -50,28 +54,30 @@ export async function POST(req: NextRequest) {
     const supabase = createServiceClient();
     const clientIp = getClientIp(req);
 
-    // A-3: throttle checkout session creation per IP.
-    const windowStart = new Date(
-      Date.now() - RATE_LIMIT_WINDOW_MINUTES * 60 * 1000
-    ).toISOString();
-    if (clientIp !== "unknown") {
-      const { count } = await supabase
-        .from("payment_sessions")
-        .select("id", { count: "exact", head: true })
-        .eq("client_ip", clientIp)
-        .gte("created_at", windowStart);
-      if ((count ?? 0) >= MAX_SESSIONS_PER_IP_WINDOW) {
-        return NextResponse.json(
-          { error: "Demasiados intentos. Intenta de nuevo en unos minutos." },
-          { status: 429 }
-        );
-      }
+    // Share the same budget between full checkout and deposits.
+    if (await isRateLimited(supabase, "paypal-checkout", clientIp, {
+      limit: MAX_SESSIONS_PER_IP_WINDOW,
+      windowMinutes: RATE_LIMIT_WINDOW_MINUTES,
+    })) {
+      return NextResponse.json(
+        { error: "Demasiados intentos. Intenta de nuevo en unos minutos." },
+        { status: 429 },
+      );
+    }
+
+    // El cobro de citas por PayPal requiere Pro vigente.
+    const { allowed } = await getPayPalEligibility(supabase, body.businessId);
+    if (!allowed) {
+      return NextResponse.json(
+        { error: "El pago online por PayPal requiere un plan Pro vigente." },
+        { status: 403 }
+      );
     }
 
     // Verify the business has PayPal enabled
     const { data: paypalMethod } = await supabase
       .from("business_payment_methods")
-      .select("is_enabled, paypal_conversion_rate")
+      .select("is_enabled, paypal_conversion_rate, paypal_email")
       .eq("business_id", body.businessId)
       .eq("type", "paypal")
       .maybeSingle();
@@ -83,32 +89,21 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const conversionRate = Number(paypalMethod.paypal_conversion_rate);
-    if (!conversionRate || conversionRate <= 0) {
+    // El pago va a la cuenta PayPal del negocio; sin ella no hay a quién cobrarle.
+    const payeeEmail = paypalMethod.paypal_email?.trim();
+    if (!payeeEmail) {
       return NextResponse.json(
-        { error: "Tipo de cambio no configurado" },
+        { error: "Este negocio aún no registró su cuenta PayPal" },
         { status: 400 }
       );
     }
 
-    // El cobro online por PayPal es feature exclusiva de Pro (o prueba gratuita).
-    const { data: business } = await supabase
-      .from("businesses")
-      .select("id, created_at")
-      .eq("id", body.businessId)
-      .maybeSingle();
-
-    const eligibility = await getPayPalEligibility(
-      supabase,
-      business ?? { id: body.businessId }
-    );
-    if (!eligibility.allowed) {
+    // Tasa del dueño si la fijó; si no, la del Banco Central del día (Divisa).
+    const { rate: conversionRate } = await resolveConversionRate(paypalMethod.paypal_conversion_rate);
+    if (!conversionRate || conversionRate <= 0) {
       return NextResponse.json(
-        {
-          error:
-            "El pago online por PayPal es una función del plan Pro. Mejora tu plan para activarlo.",
-        },
-        { status: 403 }
+        { error: "Tipo de cambio no configurado" },
+        { status: 400 }
       );
     }
 
@@ -129,6 +124,35 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Empleado elegido: debe ser del negocio y estar activo. Se guarda en la
+    // sesión para que la cita lo conserve al finalizar el pago.
+    //
+    // Antes de cobrar se comprueba que la franja siga libre: el empleado
+    // elegido no tiene otra cita, o (con «Quien esté disponible» en un negocio
+    // con empleados) al menos uno trabaja y está libre. La sesión guarda solo
+    // el empleado ELEGIDO: si fue «Quien esté disponible» queda null y el
+    // empleado se asigna en finalizePaypalPayment, justo antes de crear la
+    // cita, cuando la ocupación ya es la definitiva.
+    const employeeId = body.employeeId ?? null;
+    const slot = await resolveSlotEmployee(supabase, {
+      businessId: body.businessId,
+      employeeId,
+      date: body.appointmentDate,
+      startTime: body.startTime,
+      endTime: body.endTime,
+    });
+    if (!slot.ok) {
+      return slot.reason === "employee"
+        ? NextResponse.json(
+            { error: "Esa persona no está disponible para reservar." },
+            { status: 400 }
+          )
+        : NextResponse.json(
+            { error: "Ese horario ya no está disponible, elige otro." },
+            { status: 409 }
+          );
+    }
+
     const price = Number(service.price);
     const amountUsd = Number((price / conversionRate).toFixed(2));
     if (!amountUsd || amountUsd < MIN_CHARGE_USD) {
@@ -144,15 +168,22 @@ export async function POST(req: NextRequest) {
     const sessionId = randomUUID();
     const cancelToken = randomUUID();
 
+    const identity = await getBookingIdentity(body.clientEmail);
+    if (!identity.allowed) {
+      return NextResponse.json({ error: BOOKING_EMAIL_MISMATCH }, { status: 403 });
+    }
+
     const { error: sessionError } = await supabase
       .from("payment_sessions")
       .insert({
         id: sessionId,
         business_id: body.businessId,
         service_id: service.id,
-        client_name: body.clientName || null,
-        client_email: body.clientEmail,
-        client_phone: body.clientPhone || null,
+        employee_id: employeeId,
+        client_name: body.clientName.trim() || null,
+        client_email: identity.email,
+        verified_client_id: identity.clientId,
+        client_phone: body.clientPhone?.trim() || null,
         notes: body.notes || null,
         appointment_date: body.appointmentDate,
         start_time: body.startTime,
@@ -180,6 +211,7 @@ export async function POST(req: NextRequest) {
     try {
       order = await createPaypalOrder({
         amountUsd,
+        payeeEmail,
         customId: sessionId,
         returnUrl,
         cancelUrl,

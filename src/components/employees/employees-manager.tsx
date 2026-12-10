@@ -14,11 +14,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
-import { Pencil, Trash2, Plus, User, Lock } from "lucide-react";
+import { Pencil, Trash2, Plus, Lock, UserCheck, UserX, Clock } from "lucide-react";
 import Link from "next/link";
-import type { BusinessPlan } from "@/lib/plans";
+import { EMPLOYEE_LIMITS, PLAN_NAMES, type BusinessPlan } from "@/lib/plans";
+import EmployeeScheduleDialog, {
+  type ScheduleRow,
+} from "@/components/employees/employee-schedule-dialog";
+
+/** Fila de availability de un empleado (horario propio). */
+export interface EmployeeScheduleRow extends ScheduleRow {
+  employee_id: string;
+}
 
 interface Employee {
   id: string;
@@ -44,21 +51,30 @@ const initialForm: EmployeeForm = {
   specialty: "",
 };
 
-/** Límite de empleados por plan. Básico permite solo el dueño (1); Pro hasta 5. */
-export const EMPLOYEE_LIMITS: Record<"basic" | "pro", number> = {
-  basic: 1,
-  pro: 5,
-};
+/** Mensaje al intentar pasar del límite del plan. */
+export function employeeLimitMessage(plan: BusinessPlan, limit: number): string {
+  if (plan === "pro") return `Alcanzaste el límite de ${limit} empleados del plan Pro.`;
+  if (plan === "basic") {
+    return `El plan Basic permite ${limit} empleado. Cambia a Pro para tener hasta ${EMPLOYEE_LIMITS.pro}.`;
+  }
+  return `Sin plan activo puedes tener ${limit} empleado. Elige un plan en Facturación.`;
+}
 
 export default function EmployeesManager({
   businessId,
   initialEmployees,
   plan,
+  initialSchedules = [],
+  businessSchedule = [],
 }: {
   businessId: string;
   initialEmployees: Employee[];
-  /** Plan activo del negocio (null = sin suscripción activa / fuera de prueba). */
+  /** Plan vigente del negocio (null = sin plan vigente). */
   plan: BusinessPlan;
+  /** Filas de horario propio de los empleados (employee_id no nulo). */
+  initialSchedules?: EmployeeScheduleRow[];
+  /** Horario del negocio (filas sin employee_id). */
+  businessSchedule?: ScheduleRow[];
 }) {
   const supabase = useSupabaseBrowser();
   const [employees, setEmployees] = useState<Employee[]>(initialEmployees);
@@ -66,17 +82,22 @@ export default function EmployeesManager({
   const [editing, setEditing] = useState<Employee | null>(null);
   const [form, setForm] = useState<EmployeeForm>(initialForm);
   const [loading, setLoading] = useState(false);
+  const [schedules, setSchedules] = useState<EmployeeScheduleRow[]>(initialSchedules);
+  const [scheduleFor, setScheduleFor] = useState<Employee | null>(null);
+  const isPro = plan === "pro";
+  const ownRowsOf = (employeeId: string) =>
+    schedules.filter((r) => r.employee_id === employeeId);
 
+  // Sin plan vigente se aplica el límite de Basic para no bloquear al
+  // negocio que aún no elige plan.
   const limit = EMPLOYEE_LIMITS[plan === "pro" ? "pro" : "basic"];
   const atLimit = employees.length >= limit && !editing;
+  /** P. ej. bajó de Pro a Basic con más empleados de los que permite. */
+  const overLimit = employees.length > limit;
 
   const openCreate = () => {
     if (atLimit) {
-      toast.error(
-        plan === "pro"
-          ? `Alcanzaste el límite de ${limit} empleados del plan Pro.`
-          : `El plan Básico permite ${limit} empleado. Actualiza a Pro para gestionar hasta ${EMPLOYEE_LIMITS.pro}.`
-      );
+      toast.error(employeeLimitMessage(plan, limit));
       return;
     }
     setEditing(null);
@@ -126,11 +147,7 @@ export default function EmployeesManager({
         toast.success("Empleado actualizado");
       } else {
         if (employees.length >= limit) {
-          toast.error(
-            plan === "pro"
-              ? `Alcanzaste el límite de ${limit} empleados del plan Pro.`
-              : `El plan Básico permite ${limit} empleado. Actualiza a Pro para gestionar hasta ${EMPLOYEE_LIMITS.pro}.`
-          );
+          toast.error(employeeLimitMessage(plan, limit));
           setLoading(false);
           return;
         }
@@ -198,110 +215,209 @@ export default function EmployeesManager({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-xl font-semibold text-foreground">Tu equipo</h2>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            {employees.length} de {limit} empleado{limit === 1 ? "" : "s"} disponibles
-            {plan !== "pro" && (
-              <span className="text-muted-foreground"> · plan {plan === "basic" ? "Básico" : "de prueba"}</span>
-            )}
-          </p>
+          {plan ? (
+            <p className="flex flex-wrap items-baseline gap-x-2">
+              <span className="font-display text-5xl tabular">
+                {employees.length}
+                <span className="text-muted-foreground"> de {limit}</span>
+              </span>{" "}
+              <span className="text-sm text-muted-foreground">
+                empleados · plan {PLAN_NAMES[plan]}
+              </span>
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              <span className="font-semibold text-foreground">Sin plan activo:</span>{" "}
+              elige uno en{" "}
+              <Link href="/billing" className="font-semibold text-foreground underline">
+                Facturación
+              </Link>
+              .
+            </p>
+          )}
+          {overLimit ? (
+            <p role="status" className="mt-2 max-w-[62ch] border-l-4 border-destructive pl-3 text-sm text-foreground">
+              Tienes {employees.length} empleados y{" "}
+              {plan ? `el plan ${PLAN_NAMES[plan]} permite` : "sin plan activo se permite"}{" "}
+              {limit}. No puedes añadir más: desactiva o elimina los que sobren{plan !== "pro" ? (
+                <>
+                  , o{" "}
+                  <Link href="/billing" className="font-semibold underline">
+                    cambia a Pro
+                  </Link>
+                </>
+              ) : null}
+              .
+            </p>
+          ) : (
+            plan !== "pro" && employees.length >= limit && (
+              <p className="mt-2 text-sm text-muted-foreground">
+                Pro permite hasta {EMPLOYEE_LIMITS.pro}, con horarios propios por persona.{" "}
+                <Link href="/billing" className="font-semibold text-foreground underline">
+                  Ver plan Pro
+                </Link>
+              </p>
+            )
+          )}
         </div>
-        <Button onClick={openCreate} disabled={atLimit} className="shrink-0">
-          {atLimit ? <Lock className="mr-1.5 h-4 w-4" /> : <Plus className="mr-1.5 h-4 w-4" />}
+        <Button
+          onClick={openCreate}
+          disabled={atLimit}
+          className="shrink-0"
+          aria-describedby={atLimit ? "emp-limit-reason" : undefined}
+        >
+          {atLimit ? <Lock className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
           Nuevo empleado
         </Button>
       </div>
-
-      {plan !== "pro" && employees.length >= limit && (
-        <Card className="border-accent bg-accent/40">
-          <CardContent className="py-4 flex items-center justify-between gap-4 flex-wrap">
-            <p className="text-sm text-accent-foreground">
-              Actualiza a <span className="font-medium">Pro</span> para gestionar hasta {EMPLOYEE_LIMITS.pro} empleados,
-              con horarios y disponibilidad independientes por persona.
-            </p>
-            <Link href="/billing">
-              <Button size="sm" variant="secondary">Ver plan Pro</Button>
-            </Link>
-          </CardContent>
-        </Card>
+      {atLimit && (
+        <p id="emp-limit-reason" className="sr-only">
+          {employeeLimitMessage(plan, limit)}
+        </p>
       )}
 
       {employees.length === 0 ? (
-        <Card>
-          <CardContent className="py-14 text-center space-y-4">
-            <p className="text-muted-foreground">
-              Aún no tienes empleados registrados.
-            </p>
-            <Button onClick={openCreate} variant="outline">
-              <Plus className="mr-1.5 h-4 w-4" /> Crear empleado
-            </Button>
-          </CardContent>
-        </Card>
+        <div className="border border-dashed border-input bg-card px-6 py-12 text-center">
+          <p className="text-[15px] text-muted-foreground">
+            Aún no tienes empleados registrados.
+          </p>
+          <Button onClick={openCreate} variant="outline" className="mt-5">
+            <Plus className="h-4 w-4" /> Crear empleado
+          </Button>
+        </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {employees.map((employee) => (
-            <Card key={employee.id} className="overflow-hidden">
-              <CardContent className="p-4">
-                <div className="flex items-start justify-between mb-2">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2 bg-accent rounded-full">
-                      <User className="h-5 w-5 text-accent-foreground" />
+        <div className="bg-card">
+          <div
+            aria-hidden="true"
+            className="hidden md:grid grid-cols-[minmax(0,1fr)_12rem_10rem] gap-4 border-b border-foreground px-4 py-2 text-xs text-muted-foreground"
+          >
+            <span>Persona</span>
+            <span>Teléfono</span>
+            <span className="text-right">Acciones</span>
+          </div>
+          <ul aria-label="Empleados">
+            {employees.map((employee) => (
+              <li
+                key={employee.id}
+                className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 border-b border-border px-4 py-3 last:border-b-0 md:grid-cols-[minmax(0,1fr)_12rem_10rem] ${
+                  employee.is_active ? "" : "bg-tone-1/60"
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className={`flex size-10 shrink-0 items-center justify-center font-display text-xl ${
+                      employee.is_active ? "bg-ink text-paper" : "bg-tone-2 text-muted-foreground"
+                    }`}
+                  >
+                    {employee.name.trim().charAt(0) || "?"}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <h3
+                        className={`truncate font-semibold ${
+                          employee.is_active ? "text-foreground" : "text-muted-foreground"
+                        }`}
+                      >
+                        {employee.name}
+                      </h3>
+                      {!employee.is_active && (
+                        <Badge variant="outline" className="flex-none border-input text-muted-foreground">
+                          Inactivo
+                        </Badge>
+                      )}
                     </div>
-                    <div>
-                      <h3 className="font-medium text-foreground">{employee.name}</h3>
-                      <p className="text-sm text-muted-foreground">
-                        {employee.specialty || employee.email || "Sin especialidad"}
-                      </p>
-                    </div>
-                  </div>
-                  {!employee.is_active && (
-                    <Badge variant="secondary">Inactivo</Badge>
-                  )}
-                </div>
-                <div className="flex items-center justify-between mt-4">
-                  <div className="text-sm">
-                    <span className="text-muted-foreground">Teléfono: </span>
-                    <span className="font-medium text-foreground">{employee.phone || "No asignado"}</span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      title={employee.is_active ? "Desactivar" : "Activar"}
-                      onClick={() => handleToggleActive(employee)}
-                    >
-                      {employee.is_active ? "✅" : "❌"}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      title="Editar"
-                      onClick={() => openEdit(employee)}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      title="Eliminar"
-                      onClick={() => handleDelete(employee)}
-                    >
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
+                    <p className="truncate text-sm text-muted-foreground">
+                      {employee.specialty || employee.email || "Sin especialidad"}
+                      {" · "}
+                      {isPro && ownRowsOf(employee.id).length > 0
+                        ? "Horario propio"
+                        : "Horario del negocio"}
+                    </p>
                   </div>
                 </div>
-              </CardContent>
-            </Card>
-          ))}
+
+                <div className="col-span-2 text-sm tabular text-muted-foreground md:col-span-1 md:text-foreground">
+                  <span className="md:hidden">Tel. </span>
+                  {employee.phone || <span className="text-muted-foreground">—</span>}
+                </div>
+
+                <div className="col-span-2 -mr-2 flex items-center justify-end gap-0.5 md:col-span-1">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title={employee.is_active ? "Desactivar" : "Activar"}
+                    aria-label={`${employee.is_active ? "Desactivar" : "Activar"} a ${employee.name}`}
+                    onClick={() => handleToggleActive(employee)}
+                  >
+                    {employee.is_active ? (
+                      <UserCheck className="h-4 w-4" />
+                    ) : (
+                      <UserX className="h-4 w-4" />
+                    )}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title={isPro ? "Horario" : "Horario (Plan Pro)"}
+                    aria-label={`Horario de ${employee.name}`}
+                    onClick={() => setScheduleFor(employee)}
+                  >
+                    <Clock className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title="Editar"
+                    aria-label={`Editar a ${employee.name}`}
+                    onClick={() => openEdit(employee)}
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title="Eliminar"
+                    aria-label={`Eliminar a ${employee.name}`}
+                    onClick={() => handleDelete(employee)}
+                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
+      {scheduleFor && (
+        <EmployeeScheduleDialog
+          key={scheduleFor.id}
+          open
+          onOpenChange={(next) => {
+            if (!next) setScheduleFor(null);
+          }}
+          employee={scheduleFor}
+          isPro={isPro}
+          ownRows={ownRowsOf(scheduleFor.id)}
+          businessRows={businessSchedule}
+          onSaved={(rows) => {
+            const id = scheduleFor.id;
+            setSchedules((prev) => [
+              ...prev.filter((r) => r.employee_id !== id),
+              ...rows.map((r) => ({ ...r, employee_id: id })),
+            ]);
+          }}
+        />
+      )}
+
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>
+            <DialogTitle className="font-display text-3xl">
               {editing ? "Editar empleado" : "Nuevo empleado"}
             </DialogTitle>
             <DialogDescription>

@@ -144,8 +144,7 @@ Beneficios para ti:
 
 ## 8. Planes y precios
 
-Todos los planes incluyen **prueba gratuita** y no cobramos comisión extra por
-transacción (solo la tarifa estándar que cobra el proveedor de pago).
+Todos los planes incluyen **prueba gratuita**.
 
 | | **Basic** | **Pro** |
 |---|---|---|

@@ -100,7 +100,6 @@ Tarjetas con icono + título + 1–2 líneas:
 | **Precio mensual** | **RD$ 5,000** | **RD$ 10,000** |
 | Prueba gratuita | 14 días | 14 días |
 
-- Nota: "Sin comisión extra de Agendalo por transacción".
 - CTA bajo la tabla: "Empieza gratis".
 
 ### I. Preguntas frecuentes (FAQ)
@@ -143,7 +142,7 @@ Acordeón con preguntas:
 - **Title:** "Agendalo — Reservas online para tu negocio".
 - **Description:** "Gestiona y cobra tus reservas online con tu propia página. Prueba
   gratis 14 días. Hecho para negocios de República Dominicana y LATAM."
-- **URL principal:** `https://agendalo.com` (o el dominio que se adquiera).
+- **URL principal:** `https://agendalo.dev` (o el dominio que se adquiera).
 - **Open Graph / imagen de preview:** captura del producto.
 
 ---

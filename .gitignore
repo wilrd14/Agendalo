@@ -43,3 +43,17 @@ supabase/.temp/
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# worktrees de agentes
+.claude/worktrees/
+
+# capturas de inspección de diseño
+.taste-skill/
+
+# QA con Playwright (scripts/qa)
+scripts/qa/shots/
+scripts/qa/qa-state.json
+scripts/qa/node_modules/
+
+# scroll-craft workspace (assets/builds pesados)
+/scrollcraft/

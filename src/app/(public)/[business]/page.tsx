@@ -1,8 +1,9 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { ArrowRight } from "lucide-react";
+import { createServiceClient } from "@/lib/supabase/server";
+import { buttonVariants } from "@/components/ui/button";
+import { displayNameSize, formatMoney } from "@/components/booking/money";
 
 export default async function BusinessPage({
   params,
@@ -10,11 +11,11 @@ export default async function BusinessPage({
   params: Promise<{ business: string }>;
 }) {
   const { business } = await params;
-  const supabase = await createClient();
+  const supabase = createServiceClient();
 
   const { data: businessData } = await supabase
     .from("businesses")
-    .select("*")
+    .select("id, name, slug, description, logo_url, currency")
     .eq("slug", business)
     .single();
 
@@ -24,118 +25,123 @@ export default async function BusinessPage({
 
   const { data: services } = await supabase
     .from("services")
-    .select("*")
+    .select("id, name, description, duration_minutes, price, currency, image_url")
     .eq("business_id", businessData.id)
     .eq("is_active", true);
 
-  const primary = businessData.primary_color || "#059669";
+  const list = services ?? [];
+  const bookHref = `/${businessData.slug}/book`;
+  const cheapest = list.length
+    ? Math.min(...list.map((s) => Number(s.price)))
+    : null;
 
   return (
-    <div
-      className="min-h-screen"
-      style={{
-        background: `linear-gradient(135deg, ${primary}15 0%, #f9fafb 50%)`,
-      }}
-    >
-      {/* Header */}
-      <header className="bg-white/80 backdrop-blur border-b border-gray-200">
-        <div className="max-w-4xl mx-auto px-4 py-6 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            {businessData.logo_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={businessData.logo_url}
-                alt={businessData.name}
-                className="w-12 h-12 rounded-full object-cover"
-              />
-            ) : (
-              <div
-                className="w-12 h-12 rounded-full flex items-center justify-center text-white font-bold text-xl"
-                style={{ backgroundColor: primary }}
+    <main className="mx-auto max-w-6xl px-4 sm:px-8">
+      <section className="pb-14 pt-8 sm:pb-20 sm:pt-14">
+        {businessData.logo_url && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={businessData.logo_url}
+            alt={`Logo de ${businessData.name}`}
+            className="mb-6 size-14 object-cover sm:size-16"
+          />
+        )}
+        <h1
+          className="font-display text-balance break-words"
+          style={{ fontSize: displayNameSize(businessData.name) }}
+        >
+          {businessData.name}
+        </h1>
+
+        <div className="mt-8 grid gap-6 md:grid-cols-[minmax(0,1fr)_auto] md:items-end md:gap-12">
+          {businessData.description ? (
+            <p className="max-w-[60ch] text-lg leading-relaxed sm:text-xl">
+              {businessData.description}
+            </p>
+          ) : (
+            <span aria-hidden />
+          )}
+          {list.length > 0 && (
+            <div className="flex flex-col gap-2 md:items-end">
+              <Link
+                href={bookHref}
+                className={buttonVariants({
+                  size: "lg",
+                  className: "h-14 w-full px-10 text-lg md:w-auto",
+                })}
               >
-                {businessData.name.charAt(0)}
-              </div>
-            )}
-            <div>
-              <h1 className="text-xl font-bold text-gray-900">{businessData.name}</h1>
-              {businessData.description && (
-                <p className="text-sm text-gray-600 line-clamp-1">{businessData.description}</p>
+                Reservar cita
+              </Link>
+              {cheapest !== null && list.length > 1 && (
+                <p className="text-sm text-muted-foreground tabular">
+                  {list.length} servicios · desde{" "}
+                  {formatMoney(cheapest, businessData.currency)}
+                </p>
               )}
             </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Main content */}
-      <main className="max-w-4xl mx-auto px-4 py-12">
-        <section className="text-center mb-12">
-          <h2 className="text-3xl font-bold text-gray-900 mb-3">
-            Reserva tu cita con {businessData.name}
-          </h2>
-          <p className="text-gray-600 max-w-xl mx-auto">
-            Selecciona un servicio y elige el horario que mejor te convenga.
-            Te confirmaremos por email.
-          </p>
-        </section>
-
-        {/* Services grid */}
-        <section className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {services && services.length > 0 ? (
-            services.map((service) => (
-              <Card key={service.id} className="overflow-hidden">
-                {service.image_url && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={service.image_url}
-                    alt={service.name}
-                    className="w-full h-40 object-cover"
-                  />
-                )}
-                <CardHeader>
-                  <CardTitle className="text-lg">{service.name}</CardTitle>
-                  <CardDescription>
-                    {service.description}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="flex items-center justify-between">
-                  <div>
-                    <p className="text-sm text-gray-500">Duración</p>
-                    <p className="font-medium">{service.duration_minutes} min</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm text-gray-500">Precio</p>
-                    <p className="font-bold text-lg" style={{ color: primary }}>
-                      ${Number(service.price).toLocaleString("es-DO")}{" "}
-                      {businessData.currency}
-                    </p>
-                  </div>
-                </CardContent>
-                <CardFooter>
-                  <Link href={`/${businessData.slug}/book?service=${service.id}`} className="w-full">
-                    <Button className="w-full" style={{ backgroundColor: primary }}>
-                      Reservar ahora
-                    </Button>
-                  </Link>
-                </CardFooter>
-              </Card>
-            ))
-          ) : (
-            <Card className="md:col-span-2">
-              <CardContent className="py-12 text-center">
-                <p className="text-gray-500">
-                  Este negocio aún no ha publicado servicios.
-                </p>
-              </CardContent>
-            </Card>
           )}
-        </section>
-      </main>
+        </div>
+      </section>
 
-      <footer className="text-center py-8 text-sm text-gray-500">
-        <p>
-          Powered by <span className="font-semibold" style={{ color: primary }}>Agendalo</span>
-        </p>
-      </footer>
-    </div>
+      <section aria-labelledby="servicios">
+        <h2
+          id="servicios"
+          className="font-display mb-6 text-5xl sm:text-6xl"
+        >
+          Servicios
+        </h2>
+
+        {list.length > 0 ? (
+          <ul className="flex flex-col gap-1">
+            {list.map((service) => (
+              <li key={service.id}>
+                <Link
+                  href={`${bookHref}?service=${service.id}`}
+                  className="group grid min-h-[88px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-1 bg-card px-5 py-5 transition-colors hover:bg-tone-1 sm:gap-x-8 sm:px-8 sm:py-6"
+                >
+                  <span className="flex min-w-0 items-center gap-4 sm:gap-6">
+                    {service.image_url && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={service.image_url}
+                        alt=""
+                        className="size-16 shrink-0 object-cover sm:size-20"
+                      />
+                    )}
+                    <span className="min-w-0">
+                      <span className="block text-xl font-bold leading-tight sm:text-2xl">
+                        {service.name}
+                      </span>
+                      {service.description && (
+                        <span className="mt-1 block max-w-[60ch] text-base text-muted-foreground">
+                          {service.description}
+                        </span>
+                      )}
+                      <span className="mt-2 block text-sm font-semibold tabular">
+                        {service.duration_minutes} min
+                      </span>
+                    </span>
+                  </span>
+                  <span className="flex flex-col items-end gap-2 text-right">
+                    <span className="font-display text-3xl tabular sm:text-5xl">
+                      {formatMoney(Number(service.price), businessData.currency)}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-sm font-semibold underline-offset-4 group-hover:underline">
+                      Reservar
+                      <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="bg-card px-5 py-10 text-lg sm:px-8">
+            Este negocio aún no ha publicado servicios. Vuelve pronto para
+            reservar.
+          </p>
+        )}
+      </section>
+    </main>
   );
 }

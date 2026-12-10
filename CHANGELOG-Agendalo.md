@@ -2,6 +2,61 @@
 
 Sistema de Reservas SaaS (Next.js 16 + Supabase + Tailwind + shadcn/ui + TypeScript).
 
+## 10 de diciembre de 2026
+
+- **Dominio:** el dominio de producción es `agendalo.dev` (ya comprado; reemplaza a `agendalo.us` en código y docs).
+- **Integración de fixes** en `release/integracion-fixes`: primera renovación PayPal, límites entre negocios (RLS), actualización de dependencias, privacidad de contactos de invitados y rate limit atómico.
+
+## 4 de noviembre de 2026
+
+### Rediseño UI «Afiche de fiesta» — integradas todas las pantallas
+Rama `feat/rediseno-ui` (sin push).
+- **Integrado:** operación diaria (Inicio, Calendario, Citas, Clientes), reserva pública + confirmación tipo afiche + `/paypal-return` y `/paypal-cancel`, y Servicios, Empleados, Pagos, Facturación, Configuración, Horarios, SMS, Onboarding y acceso (login/registro/recuperar contraseña). Skeletons `loading.tsx` en cada pantalla del panel.
+- **Facturación con precios correctos:** Basic RD$5,000 (US$85 por PayPal) y Pro RD$10,000 (US$170). No quedan precios viejos ni «sin comisión» en `src/`.
+- **Bugs corregidos:** al editar un servicio se perdía `image_url`; en `/paypal-return` los enlaces usaban el id del negocio en vez del slug (404); `ics.ts` ahora cumple RFC 5545 (DTSTAMP en UTC, escapado de CR/CRLF, plegado por octetos UTF-8); pie público desalineado.
+- **Migración `0019_fix_appointments_employee_fk.sql`:** el repo creaba la FK `appointments.employee_id` hacia `users`; producción ya apunta a `employees` (no hay que aplicarla allí).
+- **Lint:** `.claude/**` ignorado (los worktrees de agentes daban 22k falsos errores).
+- **Tests:** 38 → 112 (ics, citas, pagos, servicios). `tsc`, `lint` y `vitest` en verde.
+- **Revisado en navegador (Playwright, 1440/390):** página del negocio, reserva paso 1, login, registro. Sin revisar: panel del dueño (requiere sesión), pasos 2-3 de la reserva y regreso de PayPal.
+
+### QA con Playwright y cuentas temporales
+Script `scripts/qa/qa.mjs` (seed/review/cleanup): dueño `qa-temp-*` con negocio, citas y pagos; capturas de las 9 pantallas del panel + onboarding + página pública a 1440/390; un subagente hizo de cliente reservando. Todo borrado al terminar (0 restos).
+- **Corregido:** Inicio mostraba «DOP 500» (ahora `formatMoney` de `lib/money`); error de hidratación en Configuración (enlace público con `window.location` en el estado inicial).
+- **Migración `0020_owners_can_view_their_clients.sql` — escrita, NO aplicada (requiere aprobación del dueño):** sin ella el dueño no ve nombres de clientes (todo sale «Cliente») y Clientes dice «Aún no tienes clientes» aunque haya citas.
+- **Bugs encontrados, ya existían en `master` (no del rediseño), sin corregir:**
+  - Alta: se aceptan dos reservas en el mismo horario (transferencia inserta directo desde el cliente sin validar); la reserva ofrece horas ya ocupadas y horas pasadas de hoy; elegir un empleado deja cero horas (busca `availability.employee_id` y los horarios del negocio lo tienen nulo); un cliente que ya tiene cuenta y no inició sesión no puede reservar (signUp de invitado + insert falla por RLS, solo dice «Error al reservar»).
+  - Media: email inválido no se valida en el formulario y el error sale en inglés; botones rosados sin aro de foco; cliente que inicia sesión cae en el onboarding de dueño; al cambiar a un servicio más largo se conserva una hora que ya no cabe.
+  - Baja: sin `maxLength`; no prellena datos con sesión; el toast tapa datos de transferencia en móvil; tira de días larga con teclado; el botón atrás del navegador sale del flujo.
+  - Colores por defecto del negocio (`#059669`/`#3B82F6`) son de la paleta vieja.
+
+**Pendiente:**
+1. Aplicar la migración 0020 y corregir los bugs altos de la reserva (validación de disponibilidad en servidor + restricción en base de datos contra solapes).
+2. Pruebas manuales en sandbox (P1 en `PRIORIDADES-Agendalo.md`): reserva con depósito, regreso/cancelación de PayPal, suscripción Basic/Pro.
+3. Desactivar planes PayPal viejos de 10/20 USD en sandbox.
+4. DESIGN.md y revisión final; luego PR de `feat/rediseno-ui` a `master`.
+5. Menores: export CSV/PDF de Pagos muestra `1500.00 DOP` en vez de `RD$1,500.00`; `formatMoney` duplicado (overview vs `booking/money.ts` vs `lib/money.ts`); `/history` y `/cancelar/[token]` sin rediseñar; unificar el interruptor hecho a mano en Métodos de pago con `Switch`.
+
+## 3 de noviembre de 2026
+
+### Rediseño UI «Afiche de fiesta» — en progreso (pausado por límite de tokens)
+Rama `feat/rediseno-ui` (sin push). Dirección elegida con impeccable + taste-skill; contrato en `.impeccable/surfaces/src-app-page-tsx.md`, producto en `PRODUCT.md`, prioridades en `PRIORIDADES-Agendalo.md`.
+- **Hecho:** tokens (papel `#f2f3f3`, tinta `#141414`, rosa `#ff3d7f` solo para acción/selección, amarillo `.marker` una vez por vista), tipografía Archivo con eje `wdth` (`.font-display` condensado), esquinas cuadradas; botón/inputs/cards/select reestilizados; shell del dashboard con barra negra + menú móvil (antes no había navegación en móvil).
+- **Landing nueva en `/`** (`src/components/landing/`): afiche vivo de una barbería de ejemplo (servicio/día/hora se reimprimen), enlace `agendalo.us/<slug>`, fragmento del inicio del dueño, cobros, precios RD$5,000/RD$10,000 (US$85/US$170 por PayPal), FAQ; fotos de la Zona Colonial (Wikimedia, créditos en el pie y en `public/landing/credits.json`). Inspector taste: 0 FAIL a 1440/768/390.
+- **Planes PayPal sandbox creados** con `scripts/paypal-create-plans.mjs` (Basic US$85 `P-7FB66287UG879194LNLVFQRY`, Pro US$170 `P-1CH48997GN246580NNLVFQRY`, IDs en `.env.local`; sin trial en PayPal porque la app da 14 días). Corregido bug: `PAYPAL_ENV=live` se conectaba a sandbox. En sandbox quedan planes viejos de 10/20 USD por desactivar.
+
+**Pendiente de este rediseño (retomar en la próxima sesión):**
+1. Integrar `feat/rediseno-dashboard-operacion` (commit `0cd1e81`, terminado: Inicio, Calendario semanal, Citas, Clientes, `status-tag.tsx`, `lib/business-time.ts`) y revisarlo en el navegador a 1440/390.
+2. Retomar trabajos detenidos a medias, sin commit, en sus worktrees:
+   - Reserva pública + confirmación como afiche: `.claude/worktrees/agent-ac424be4f44f9c3e8`
+   - Servicios, Empleados, Pagos, **Facturación (aún muestra precios viejos US$10/20, RD$500/1,000 — corregir a RD$5,000/US$85 y RD$10,000/US$170)**, Configuración, Onboarding, login/registro: `.claude/worktrees/agent-aa73c7b58e79a9be6`
+   - Tests de `src/lib/ics.ts` y managers: `.claude/worktrees/agent-af6a61a58734bb58a`
+3. Revisar FK de `appointments.employee_id` (en `001` apunta a `users`; el Inicio puede mostrar «Sin asignar»).
+4. Pruebas manuales en sandbox (lista P1 en `PRIORIDADES-Agendalo.md`), DESIGN.md y revisión final del rediseño.
+
+### Dominio `agendalo.us` y comisión sobre pagos online
+- **Dominio:** el dominio de producción será `agendalo.us` (antes se planeaba `agendalo.com`; sigue pendiente de compra). Actualizadas las referencias en `PRD-Agendalo.md`, `LANDING-Agendalo.md` y el fallback de `SITE_URL` en la Edge Function `appointment-reminders`. `.env.example` documenta que en producción `EMAIL_FROM` será `Agendalo <notifications@agendalo.us>` una vez verificado el dominio en Resend (el valor de desarrollo no cambia).
+- **Comisión:** Agendalo sí cobrará una comisión porcentual sobre los pagos online; la cifra está por definir. El PRD lo refleja así y se eliminó la promesa de "sin comisión" de la landing, la presentación y la lista de beneficios del plan Pro en Billing. No se implementó lógica de comisión.
+
 ## 16 de septiembre de 2026
 
 ### Hardening de seguridad — QA + Pentest del Módulo Financiero Pro

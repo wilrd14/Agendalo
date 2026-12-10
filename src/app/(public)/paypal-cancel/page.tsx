@@ -1,8 +1,40 @@
-import Link from "next/link";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { createServiceClient } from "@/lib/supabase/server";
+import PublicNotice from "@/components/booking/public-notice";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * El cliente volvió de PayPal sin pagar: la sesión pendiente se marca
+ * `cancelled` (solo si sigue pendiente; nunca toca una completada) y se busca
+ * su negocio para ofrecer volver a reservar.
+ */
+async function cancelSessionAndFindBusiness(sessionId: string | undefined) {
+  if (!sessionId || !/^[0-9a-f-]{36}$/i.test(sessionId)) return null;
+  try {
+    const supabase = createServiceClient();
+    await supabase
+      .from("payment_sessions")
+      .update({ status: "cancelled" })
+      .eq("id", sessionId)
+      .eq("status", "pending")
+      .is("paypal_capture_id", null);
+    const { data: session } = await supabase
+      .from("payment_sessions")
+      .select("business_id, status, paypal_capture_id")
+      .eq("id", sessionId)
+      .maybeSingle();
+    if (!session?.business_id) return null;
+    if (session.paypal_capture_id || session.status === "completed") return { checkStatus: true as const };
+    const { data: biz } = await supabase
+      .from("businesses")
+      .select("slug, name")
+      .eq("id", session.business_id)
+      .maybeSingle();
+    return biz?.slug ? { slug: biz.slug as string, name: biz.name as string } : null;
+  } catch {
+    return null;
+  }
+}
 
 export default async function PaypalCancelPage({
   searchParams,
@@ -10,27 +42,30 @@ export default async function PaypalCancelPage({
   searchParams: Promise<{ session?: string }>;
 }) {
   const params = await searchParams;
-  void params.session;
+  const business = await cancelSessionAndFindBusiness(params.session);
 
+  if (business && "checkStatus" in business) {
+    return <PublicNotice tone="neutral" title="Consulta el estado de tu pago"
+      description="PayPal ya está procesando esta operación. No vuelvas a pagar antes de consultar el estado."
+      actions={[{ href: `/paypal-return?session=${encodeURIComponent(params.session ?? "")}`, label: "Consultar estado", primary: true }]} />;
+  }
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
-      <Card className="max-w-md w-full text-center">
-        <CardHeader>
-          <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-gray-100 flex items-center justify-center text-3xl">
-            ↩️
-          </div>
-          <CardTitle className="text-2xl">Pago cancelado</CardTitle>
-          <CardDescription>
-            No se realizó ningún cobro. Puedes intentar reservar de nuevo
-            cuando quieras.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Link href="/" className="block w-full">
-            <Button className="w-full">Volver al inicio</Button>
-          </Link>
-        </CardContent>
-      </Card>
-    </div>
+    <PublicNotice
+      tone="neutral"
+      title="Pago cancelado"
+      description="No se realizó ningún cobro y tu cita no quedó reservada. Puedes intentar reservar de nuevo cuando quieras."
+      actions={
+        business
+          ? [
+              {
+                href: `/${business.slug}/book`,
+                label: "Reservar de nuevo",
+                primary: true,
+              },
+              { href: `/${business.slug}`, label: "Ver el negocio" },
+            ]
+          : [{ href: "/", label: "Volver al inicio", primary: true }]
+      }
+    />
   );
 }

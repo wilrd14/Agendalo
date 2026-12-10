@@ -3,8 +3,8 @@
 import { useState } from "react";
 import { useSupabaseBrowser } from "@/lib/use-supabase-browser";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { TimeSelect } from "@/components/availability/time-select";
+import { SettingsSection } from "@/components/settings/settings-section";
 import { toast } from "sonner";
 import { Save } from "lucide-react";
 
@@ -80,11 +80,15 @@ export default function AvailabilityManager({
   const handleSave = async () => {
     setLoading(true);
     try {
-      // Get existing availability
-      const { data: existing } = await supabase
+      // Get existing availability. Solo las filas de este horario: las de
+      // cada empleado (horario propio, Pro) no se tocan desde aquí.
+      const existingQuery = supabase
         .from("availability")
         .select("id, day_of_week")
         .eq("business_id", businessId);
+      const { data: existing } = await (employeeId
+        ? existingQuery.eq("employee_id", employeeId)
+        : existingQuery.is("employee_id", null));
 
       const existingMap: Record<number, string> = {};
       (existing ?? []).forEach((a) => {
@@ -141,51 +145,63 @@ export default function AvailabilityManager({
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Horarios de atención</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {DAYS.map((d) => (
-          <div
-            key={d.value}
-            className="flex items-center gap-4 p-3 bg-muted rounded-md"
-          >
-            <input
-              type="checkbox"
-              checked={days[d.value]?.active}
-              onChange={() => toggleDay(d.value)}
-              className="h-4 w-4"
-            />
-            <span className="w-24 font-medium text-foreground/80">{d.label}</span>
-            <div className="flex items-center gap-2 flex-1">
-              <Input
-                type="time"
-                value={days[d.value]?.start}
-                onChange={(e) => updateDayTime(d.value, "start", e.target.value)}
-                disabled={!days[d.value]?.active}
-                className="w-32"
-              />
-              <span className="text-muted-foreground">a</span>
-              <Input
-                type="time"
-                value={days[d.value]?.end}
-                onChange={(e) => updateDayTime(d.value, "end", e.target.value)}
-                disabled={!days[d.value]?.active}
-                className="w-32"
-              />
-            </div>
-          </div>
-        ))}
-        <Button
-          onClick={handleSave}
-          disabled={loading}
-          className="bg-primary hover:bg-primary/90"
-        >
-          <Save className="mr-2 h-4 w-4" />
+    <SettingsSection
+      id="availability"
+      title="Horarios de atención"
+      description="Los días y horas en que tus clientes pueden reservar. Un día apagado no aparece en tu página."
+    >
+      <ul className="-my-1 divide-y divide-border">
+        {DAYS.map((d) => {
+          const state = days[d.value];
+          const checkboxId = `day-${d.value}`;
+          return (
+            <li
+              key={d.value}
+              className={`grid grid-cols-[minmax(0,1fr)] items-center gap-x-4 gap-y-2 py-3 first:pt-1 sm:grid-cols-[9rem_minmax(0,1fr)] ${
+                state?.active ? "" : "text-muted-foreground"
+              }`}
+            >
+              <label htmlFor={checkboxId} className="flex cursor-pointer items-center gap-3">
+                <input
+                  id={checkboxId}
+                  type="checkbox"
+                  checked={state?.active}
+                  onChange={() => toggleDay(d.value)}
+                  className="size-4 shrink-0 accent-primary"
+                />
+                <span
+                  className={`font-semibold ${state?.active ? "text-foreground" : "text-muted-foreground"}`}
+                >
+                  {d.label}
+                </span>
+              </label>
+              {state?.active ? (
+                <div className="flex flex-wrap items-center gap-2 pl-7 sm:pl-0">
+                  <TimeSelect
+                    aria-label={`${d.label}, desde`}
+                    value={state.start}
+                    onChange={(v) => updateDayTime(d.value, "start", v)}
+                  />
+                  <span aria-hidden="true" className="text-muted-foreground">a</span>
+                  <TimeSelect
+                    aria-label={`${d.label}, hasta`}
+                    value={state.end}
+                    onChange={(v) => updateDayTime(d.value, "end", v)}
+                  />
+                </div>
+              ) : (
+                <p className="pl-7 text-sm sm:pl-0">Cerrado</p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="border-t border-border pt-5">
+        <Button onClick={handleSave} disabled={loading}>
+          <Save className="h-4 w-4" />
           {loading ? "Guardando..." : "Guardar horarios"}
         </Button>
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsSection>
   );
 }

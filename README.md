@@ -152,6 +152,25 @@ Abre [http://localhost:3000](http://localhost:3000).
 | `npm run lint` | ESLint |
 | `npm test` | Tests con Vitest |
 
+### Planes de suscripción de PayPal
+
+Las suscripciones necesitan `PAYPAL_PLAN_BASIC_ID` y `PAYPAL_PLAN_PRO_ID`. El script `scripts/paypal-create-plans.mjs` (Node 22+, sin dependencias) crea en PayPal el producto **Agendalo** y los planes **Basic (85 USD/mes)** y **Pro (170 USD/mes)**, y luego imprime las dos líneas para pegar en el entorno. Es idempotente: si el producto o los planes ya existen (busca por nombre), los reutiliza.
+
+```bash
+# Sandbox (usa PAYPAL_ENV, NEXT_PUBLIC_PAYPAL_CLIENT_ID y PAYPAL_CLIENT_SECRET del archivo)
+node scripts/paypal-create-plans.mjs --env .env.local
+
+# Live: con un archivo que tenga PAYPAL_ENV=live y las credenciales live.
+# Pide --confirm-live para no crear planes reales por accidente.
+node scripts/paypal-create-plans.mjs --env .env.production --confirm-live
+```
+
+Copia `PAYPAL_PLAN_BASIC_ID=...` y `PAYPAL_PLAN_PRO_ID=...` en `.env.local` o en las variables de entorno del hosting. Los IDs de sandbox y de live son distintos. El secret nunca se imprime.
+
+- **Moneda:** USD, porque PayPal no admite suscripciones en DOP.
+- **Prueba gratuita:** los planes no traen ciclo de prueba. La app ya da 14 días gratis desde que se crea el negocio (`TRIAL_DAYS` en `src/lib/plans.ts`), y la suscripción empieza a cobrar cuando el negocio se suscribe.
+- **Cambio de precio:** en PayPal no se puede cambiar el precio de un plan existente desde este script. Edita el precio en el script y vuelve a correrlo: el nombre del plan incluye el precio, así que se crean planes nuevos y los anteriores no se tocan. Desactiva los anteriores en PayPal cuando ya no tengan suscriptores.
+
 > ⚠️ Nunca subas `.env.local` al repositorio. Las claves `SUPABASE_SERVICE_ROLE_KEY`, `PAYPAL_CLIENT_SECRET` y `RESEND_API_KEY` solo deben existir en el servidor.
 
 ---
@@ -177,3 +196,30 @@ Abre [http://localhost:3000](http://localhost:3000).
 **Williams Villavizar**: desarrollador web · Santo Domingo, República Dominicana
 
 [Portafolio](https://wilrd14.dev) · [GitHub](https://github.com/wilrd14) · [LinkedIn](https://www.linkedin.com/in/williams-rafael)
+
+### Registro, cobros y cierre de cuenta
+
+- El registro de negocio requiere confirmación de correo. En Supabase Auth habilita la confirmación y añade la ruta de retorno /auth/confirm del dominio de cada entorno a la lista de redirecciones permitidas. Si usas una plantilla SSR con TokenHash, envíalo a esa ruta como token_hash y type=email.
+- Aplica las migraciones 0027 y 0028 en un entorno de prueba antes de probar el flujo. El registro elige Basic (hasta un empleado) o Pro (hasta cinco), crea servicios y permite configurar la transferencia. El paso de correo PayPal solo aparece en Pro. Las transferencias y ese correo son opcionales; pueden añadirse más tarde.
+- El plan elegido se conserva para activarlo en Facturación. Elegirlo no cobra ni habilita Pro: los cobros de citas por PayPal requieren un Pro vigente y la cuenta PayPal del negocio.
+- Para probar el cierre de cuenta, usa una cuenta de prueba y PayPal Sandbox. En Configuración, o desde el registro si aún no existe negocio, el botón de cierre exige contraseña y confirmación antes de cancelar las suscripciones y borrar la cuenta.
+
+### Pagos de citas en revisión
+
+- Aplica la migración `0029_paypal_booking_confirmation` antes de desplegar el código que confirma citas.
+- En la app de **PayPal Sandbox**, registra el evento `PAYMENT.CAPTURE.COMPLETED` en el webhook HTTPS del entorno de pruebas (`/api/billing/webhook`). Configura `PAYPAL_WEBHOOK_ID` con el ID del webhook de esa misma app y conserva los eventos de suscripción existentes. No reutilices credenciales ni IDs de producción.
+- Una captura pendiente no confirma la cita. Si PayPal confirma el pago más tarde, la cita y el pago se registran juntos; los avisos repetidos no crean duplicados. Si el horario ya no está disponible, el caso requiere conciliación manual (no se vuelve a cobrar ni se devuelve dinero automáticamente).
+
+### Cierre de cuenta y aprobación de suscripciones
+
+- Las altas nuevas de PayPal usan `CONTINUE`: aprobar en PayPal no inicia el cobro. En Facturación, el titular selecciona **Activar y empezar a pagar**.
+- La activación en servidor usa el mismo bloqueo que el cierre de cuenta. No se puede activar un intento abandonado o descartado, ni el de una cuenta eliminada.
+- Los checkouts antiguos conservan su comportamiento hasta que PayPal confirme que fueron cancelados o vencieron; no se marcan retroactivamente como seguros.
+- Aplicar `0029_paypal_booking_confirmation` y luego `0030_subscription_activation_gate` antes de desplegar esta versión. Las migraciones no deben aplicarse por primera vez directamente en producción sin revisarlas en el entorno de pruebas.
+
+### Prueba de 14 días en el registro
+
+1. Aprobar en PayPal no activa el plan ni hace un cargo. Al terminar el alta, la persona inicia la prueba. La integración valida el plan de $0 y protege un mínimo de 14 días contados hasta el primer cobro, teniendo en cuenta el corte horario de PayPal.
+2. Conserva los IDs habituales para cambios de plan. Genera los dos IDs de prueba con `node scripts/paypal-create-plans.mjs --env .env.local --trial` y configura `PAYPAL_TRIAL_BASIC_ID` / `PAYPAL_TRIAL_PRO_ID` en el entorno correspondiente. No reutilices IDs de Sandbox en producción.
+3. Aplica `0031_paypal_signup_trial` después de `0030` y antes de desplegar esta versión. Despliega también la Edge Function `appointment-reminders` actualizada. Asegura que su cron protegido se ejecute diariamente (preferible cada hora si se quiere reintentar antes del vencimiento); confirma `RESEND_API_KEY`, `EMAIL_FROM`, `SITE_URL` y `CRON_SECRET`. No envíes pruebas a correo real.
+4. Verifica en Sandbox: correo confirmado, bloqueo sin aprobación, activación de ambos planes, fecha del primer cobro, dos recordatorios sin duplicados, cancelación antes del cobro y acceso hasta el fin de la prueba. El fin de la prueba no borra servicios ni citas.

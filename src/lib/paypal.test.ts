@@ -46,6 +46,7 @@ describe("createPaypalOrder", () => {
     const paypal = await freshPaypal();
     const result = await paypal.createPaypalOrder({
       amountUsd: 16.67,
+      payeeEmail: "dueno@barberia.do",
       customId: "sess-1",
       returnUrl: "http://localhost:3000/paypal-return?sessionId=sess-1",
       cancelUrl: "http://localhost:3000/paypal-cancel",
@@ -65,6 +66,8 @@ describe("createPaypalOrder", () => {
       value: "16.67",
     });
     expect(ordersBody.purchase_units[0].reference_id).toBe("sess-1");
+    // el dinero va a la cuenta PayPal del negocio, no a la de Agendalo
+    expect(ordersBody.purchase_units[0].payee).toEqual({ email_address: "dueno@barberia.do" });
   });
 
   it("lanza error descriptivo si PayPal devuelve error", async () => {
@@ -79,6 +82,7 @@ describe("createPaypalOrder", () => {
     await expect(
       paypal.createPaypalOrder({
         amountUsd: 10,
+        payeeEmail: "dueno@barberia.do",
         customId: "x",
         returnUrl: "u",
         cancelUrl: "c",
@@ -134,5 +138,22 @@ describe("capturePaypalOrder", () => {
     await expect(paypal.capturePaypalOrder("ORD-1")).rejects.toThrow(
       /PayPal capture failed: 422/
     );
+  });
+});
+
+describe("cancelPaypalSubscription", () => {
+  it("envía el motivo como JSON con Content-Type (sin él PayPal responde 415)", async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ access_token: "TOKEN", expires_in: 3600 }))
+      .mockResolvedValueOnce({ ok: true, status: 204, text: vi.fn() } as any);
+    const { cancelPaypalSubscription } = await freshPaypal();
+
+    await cancelPaypalSubscription("I-SUB", "Cambio de plan");
+
+    const [, [url, init]] = (global.fetch as any).mock.calls;
+    expect(url).toContain("/v1/billing/subscriptions/I-SUB/cancel");
+    expect(init.headers["Content-Type"]).toBe("application/json");
+    expect(JSON.parse(init.body)).toEqual({ reason: "Cambio de plan" });
   });
 });

@@ -1,7 +1,14 @@
 import { notFound } from "next/navigation";
+import Link from "next/link";
+import { ChevronLeft } from "lucide-react";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
-import { getPayPalEligibility, getActiveBusinessPlan, isProPlan } from "@/lib/plans";
+import { getPayPalEligibility, isProPlan } from "@/lib/plans";
+import { getBookableEmployees } from "@/lib/booking";
+import { effectiveAvailability } from "@/lib/availability";
 import BookingFlow from "@/components/booking/booking-flow";
+import { hasBusinessBookingAccess } from "@/lib/signup-trial";
+import PublicNotice from "@/components/booking/public-notice";
+import { resolveConversionRate } from "@/lib/divisa";
 
 export const dynamic = "force-dynamic";
 
@@ -12,10 +19,11 @@ export default async function BookPage({
 }) {
   const { business } = await params;
   const supabase = await createClient();
+  const serviceSupabase = createServiceClient();
 
-  const { data: businessData } = await supabase
+  const { data: businessData } = await serviceSupabase
     .from("businesses")
-    .select("*")
+    .select("id, name, slug, primary_color, currency, timezone, signup_trial_required, deposit_required, deposit_type, deposit_percentage, deposit_fixed_amount")
     .eq("slug", business)
     .single();
 
@@ -25,19 +33,13 @@ export default async function BookPage({
 
   const { data: services } = await supabase
     .from("services")
-    .select("*")
+    .select("id, name, description, duration_minutes, price, currency")
     .eq("business_id", businessData.id)
     .eq("is_active", true);
 
-  const { data: availability } = await supabase
+  const { data: availability } = await serviceSupabase
     .from("availability")
-    .select("*")
-    .eq("business_id", businessData.id)
-    .eq("is_active", true);
-
-  const { data: employees } = await supabase
-    .from("employees")
-    .select("id, name")
+    .select("id, day_of_week, start_time, end_time, employee_id")
     .eq("business_id", businessData.id)
     .eq("is_active", true);
 
@@ -48,10 +50,12 @@ export default async function BookPage({
   // needs this data for exactly one business, so it's fetched here with the
   // service role and passed down as a prop instead of letting the client
   // component query it directly.
-  const serviceSupabase = createServiceClient();
+  if (businessData.signup_trial_required && !await hasBusinessBookingAccess(serviceSupabase,businessData.id)) {
+    return <PublicNotice title="Reservas no disponibles" description="Este negocio no está recibiendo reservas en línea." actions={[{ href: `/${business}`, label: "Ver negocio" }]} />;
+  }
   const { data: paymentMethodsData } = await serviceSupabase
     .from("business_payment_methods")
-    .select("*")
+    .select("type, bank_name, account_holder, account_number, transfer_notes, is_enabled, paypal_email, paypal_conversion_rate")
     .eq("business_id", businessData.id)
     .eq("is_enabled", true);
 
@@ -72,63 +76,110 @@ export default async function BookPage({
     | {
         is_enabled: boolean;
         paypal_conversion_rate: number | null;
+        paypal_email: string | null;
       }
     | undefined;
 
-  // PayPal (cobro online por servicio) es feature exclusiva de Pro. Durante la
-  // prueba gratuita el negocio también puede ofrecerlo. Se consulta con service
-  // role porque la página es pública (RLS de subscriptions restringe al dueño).
-  const paypalEligibility = await getPayPalEligibility(serviceSupabase, {
-    id: businessData.id,
-    created_at: businessData.created_at,
-  });
+  // El plan se consulta con service role: la página de reservas es pública.
+  const paypalEligibility = await getPayPalEligibility(serviceSupabase, businessData.id);
 
+  // Tasa del dueño si la fijó; si no, la del Banco Central del día (Divisa).
+  const paypalRate = paypalEligibility.allowed && paypalMethod?.is_enabled
+    ? await resolveConversionRate(paypalMethod.paypal_conversion_rate)
+    : { rate: 0, auto: null };
   const hasConfiguredPaypal =
-    (paypalMethod?.is_enabled ?? false) &&
-    Number(paypalMethod?.paypal_conversion_rate ?? 0) > 0;
+    (paypalMethod?.is_enabled ?? false) && Boolean(paypalMethod?.paypal_email?.trim()) && paypalRate.rate > 0;
 
   // El depósito para garantizar citas es una función exclusiva del plan Pro
   // (sin prueba gratuita) y requiere PayPal configurado para poder cobrarse
   // en línea. Si el negocio no tiene PayPal habilitado, no se exige
   // depósito: no hay forma de cobrarlo online y la cita sigue el flujo
   // manual habitual.
-  const businessPlan = await getActiveBusinessPlan(serviceSupabase, businessData.id);
+  const businessPlan = paypalEligibility.plan;
+
+  // Solo se ofrecen los primeros EMPLOYEE_LIMITS[plan] empleados activos por
+  // antigüedad (sin plan, el límite de Basic): los mismos que el servidor
+  // acepta y asigna. Los horarios propios por empleado son de Pro.
+  const employees = await getBookableEmployees(serviceSupabase, businessData.id, businessPlan);
+  const bookingAvailability = effectiveAvailability(
+    availability ?? [],
+    isProPlan(businessPlan)
+  );
   const depositRequired =
     isProPlan(businessPlan) &&
     Boolean(businessData.deposit_required) &&
     paypalEligibility.allowed &&
     hasConfiguredPaypal;
 
+  // Cliente con sesión: se prerrellenan nombre, email y teléfono en «Tus
+  // datos». RLS deja a cada usuario leer su propia fila de users.
+  let defaultClient: { name: string | null; email: string | null; phone: string | null } | null =
+    null;
+  try {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (user) {
+      const { data: profile } = await supabase
+        .from("users")
+        .select("full_name, email, phone")
+        .eq("id", user.id)
+        .maybeSingle();
+      defaultClient = {
+        name: profile?.full_name ?? null,
+        email: profile?.email ?? user.email ?? null,
+        phone: profile?.phone ?? null,
+      };
+    }
+  } catch {
+    defaultClient = null;
+  }
+
   const businessProps = {
     id: businessData.id,
     name: businessData.name,
     primary_color: businessData.primary_color,
     currency: businessData.currency,
+    timezone: businessData.timezone,
   };
 
   return (
-    <div className="min-h-screen py-12 px-4">
-      <div className="text-center mb-8">
-        <h1 className="text-2xl font-bold text-gray-900">
-          Reserva con {businessData.name}
+    <main className="mx-auto max-w-6xl px-4 pb-8 pt-6 sm:px-8 sm:pt-10">
+      <header className="mb-8 sm:mb-12">
+        <Link
+          href={`/${businessData.slug}`}
+          className="-ml-2 inline-flex min-h-11 items-center gap-1 px-2 text-sm font-semibold underline-offset-4 hover:underline"
+        >
+          <ChevronLeft className="size-4" aria-hidden />
+          Ver el negocio
+        </Link>
+        <h1 className="font-display mt-2 text-balance break-words text-[2.5rem] sm:text-6xl">
+          {businessData.name}
         </h1>
-      </div>
+      </header>
       <BookingFlow
         business={businessProps}
         services={services ?? []}
-        availability={availability ?? []}
-        employees={employees ?? []}
+        availability={bookingAvailability}
+        employees={employees.map(({ id, name, specialty }) => ({ id, name, specialty }))}
         token={businessData.slug}
-        transferMethod={transferMethod}
+        transferMethod={transferMethod ? {
+          bank_name: transferMethod.bank_name,
+          account_holder: transferMethod.account_holder,
+          account_number: transferMethod.account_number,
+          transfer_notes: transferMethod.transfer_notes,
+        } : undefined}
         paypalEnabled={
           paypalEligibility.allowed && hasConfiguredPaypal
         }
-        paypalConversionRate={Number(paypalMethod?.paypal_conversion_rate ?? 0)}
+        paypalConversionRate={paypalRate.rate}
+        paypalRateIsAuto={paypalRate.auto !== null}
         depositRequired={depositRequired}
         depositType={(businessData.deposit_type as "percentage" | "fixed") ?? "percentage"}
         depositPercentage={Number(businessData.deposit_percentage ?? 20)}
         depositFixedAmount={Number(businessData.deposit_fixed_amount ?? 0)}
+        defaultClient={defaultClient}
       />
-    </div>
+    </main>
   );
 }

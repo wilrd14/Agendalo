@@ -1,5 +1,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { Resend } from "npm:resend@3";
+import { sendTrialReminders } from "./trial-reminders.ts";
+import { escapeReminderHtml, reminderContact } from "./booking-contact.ts";
 
 export const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -21,13 +23,6 @@ function renderTemplate(
     .replaceAll("{{servicio}}", data.serviceName)
     .replaceAll("{{fecha}}", data.date)
     .replaceAll("{{hora}}", data.startTime);
-}
-
-function normalizePhone(phone: string): string {
-  const digits = phone.replace(/[^\d+]/g, "");
-  if (digits.startsWith("+")) return digits;
-  if (digits.length === 10) return `+1${digits}`;
-  return `+${digits}`;
 }
 
 async function sendTwilioMessage(opts: {
@@ -57,6 +52,19 @@ async function sendTwilioMessage(opts: {
   }
 }
 
+function firstRelation<T>(value: T | T[] | null | undefined): T | null {
+  return (Array.isArray(value) ? value[0] : value) ?? null;
+}
+
+function equalSecret(expected: string, supplied: string | null): boolean {
+  if (!supplied || supplied.length !== expected.length || expected.length < 32) return false;
+  let different = 0;
+  for (let i = 0; i < expected.length; i++) {
+    different |= expected.charCodeAt(i) ^ supplied.charCodeAt(i);
+  }
+  return different === 0;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -66,7 +74,7 @@ Deno.serve(async (req: Request) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const resendApiKey = Deno.env.get("RESEND_API_KEY")!;
-    const siteUrl = Deno.env.get("SITE_URL") ?? "https://agendalo.com";
+    const siteUrl = Deno.env.get("SITE_URL") ?? "https://agendalo.dev";
     const cronSecret = Deno.env.get("CRON_SECRET") ?? "";
     const emailFrom = Deno.env.get("EMAIL_FROM") ?? "Agendalo <notifications@wilrd14.dev>";
 
@@ -78,8 +86,11 @@ Deno.serve(async (req: Request) => {
     const twilioSmsNumber = Deno.env.get("TWILIO_PHONE_NUMBER") ?? "";
     const twilioReady = Boolean(twilioAccountSid && twilioApiKeySid && twilioApiKeySecret);
 
+    if (req.method !== "POST") {
+      return new Response(null, { status: 405, headers: { Allow: "POST, OPTIONS" } });
+    }
     const auth = req.headers.get("x-cron-secret");
-    if (!cronSecret || auth !== cronSecret) {
+    if (!equalSecret(cronSecret, auth)) {
       return new Response(JSON.stringify({ ok: false, error: "Unauthorized" }), {
         status: 401,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -90,6 +101,10 @@ Deno.serve(async (req: Request) => {
     const resend = new Resend(resendApiKey);
 
     const now = new Date();
+    const trialReminders = await sendTrialReminders(supabase, { from: emailFrom, siteUrl, apiKey: resendApiKey, now }).catch((error) => {
+      console.error("trial_reminders_unavailable", error?.code ?? "unknown");
+      return { sent: 0, failed: 1 };
+    });
     const tomorrow = new Date(now);
     tomorrow.setDate(tomorrow.getDate() + 1);
     const dateStr = tomorrow.toISOString().split("T")[0];
@@ -97,7 +112,7 @@ Deno.serve(async (req: Request) => {
     const { data: appointments, error: fetchError } = await supabase
       .from("appointments")
       .select(
-        "id, business_id, date, start_time, end_time, cancel_token, services(name), users!appointments_client_id_fkey(full_name, email, phone), businesses(name, sms_reminders_enabled, reminder_message_template)"
+        "id, business_id, date, start_time, end_time, cancel_token, services(name), client_contact_name, client_contact_email, client_contact_phone, businesses(name, sms_reminders_enabled, reminder_message_template)"
       )
       .eq("date", dateStr)
       .eq("status", "confirmed");
@@ -106,8 +121,10 @@ Deno.serve(async (req: Request) => {
       return errorResponse(`fetch: ${fetchError.message}`, corsHeaders);
     }
 
-    // Plan activo por negocio (para no enviar SMS/WhatsApp — funciones Pro —
-    // a negocios en plan Básico, aunque tuvieran el toggle activado).
+    // Plan vigente por negocio (para no enviar SMS/WhatsApp — funciones Pro —
+    // a negocios en plan Basic, aunque tuvieran el toggle activado). Una
+    // suscripción Pro cancelada sigue vigente hasta current_period_end
+    // (misma regla que getActiveBusinessPlan en src/lib/plans.ts).
     const businessIds = Array.from(
       new Set((appointments ?? []).map((a) => a.business_id as string))
     );
@@ -115,11 +132,19 @@ Deno.serve(async (req: Request) => {
     if (businessIds.length > 0) {
       const { data: subs } = await supabase
         .from("subscriptions")
-        .select("business_id, plan, status")
+        .select("business_id, plan, status, current_period_end")
         .in("business_id", businessIds)
-        .in("status", ["active", "past_due"])
+        .in("status", ["active", "past_due", "cancelled"])
         .eq("plan", "pro");
-      (subs ?? []).forEach((s) => proBusinessIds.add(s.business_id as string));
+      const nowMs = Date.now();
+      (subs ?? [])
+        .filter(
+          (s) =>
+            s.status !== "cancelled" ||
+            (s.current_period_end != null &&
+              new Date(s.current_period_end as string).getTime() > nowMs)
+        )
+        .forEach((s) => proBusinessIds.add(s.business_id as string));
     }
 
     let sentEmail = 0;
@@ -129,13 +154,13 @@ Deno.serve(async (req: Request) => {
     const errors: string[] = [];
 
     for (const appt of appointments ?? []) {
-      const client = appt.users as { full_name: string; email: string; phone: string | null } | null;
-      const service = appt.services as { name: string } | null;
-      const business = appt.businesses as {
+      const client = reminderContact(appt);
+      const service = firstRelation<{ name: string }>(appt.services);
+      const business = firstRelation<{
         name: string;
         sms_reminders_enabled: boolean | null;
         reminder_message_template: string | null;
-      } | null;
+      }>(appt.businesses);
 
       const dt = new Date(`${appt.date as string}T00:00:00`);
       const dateLabel = dt.toLocaleDateString("es-DO", {
@@ -144,7 +169,7 @@ Deno.serve(async (req: Request) => {
         month: "long",
       });
       const cancelUrl = appt.cancel_token
-        ? `${siteUrl}/cancelar/${appt.cancel_token}`
+        ? `${siteUrl}/cancelar/${encodeURIComponent(appt.cancel_token)}`
         : "#";
       const isPro = proBusinessIds.has(appt.business_id as string);
 
@@ -156,14 +181,14 @@ Deno.serve(async (req: Request) => {
         .eq("channel", "email")
         .maybeSingle();
 
-      if (!existingEmail && client?.email) {
+      if (!existingEmail && client.email) {
         const html = reminderEmailHtml({
           businessName: business?.name ?? "",
-          clientName: client.full_name ?? "",
+          clientName: client.name,
           serviceName: service?.name ?? "",
           date: dateLabel,
-          startTime: appt.start_time as string,
-          endTime: appt.end_time as string,
+          startTime: String(appt.start_time).slice(0, 5),
+          endTime: String(appt.end_time).slice(0, 5),
           cancelUrl,
         });
 
@@ -176,7 +201,7 @@ Deno.serve(async (req: Request) => {
 
         if (emailError) {
           failed++;
-          errors.push(`email ${appt.id}: ${emailError.message}`);
+          errors.push(`email ${appt.id}: provider error`);
         } else {
           await supabase
             .from("sent_reminders")
@@ -188,13 +213,13 @@ Deno.serve(async (req: Request) => {
       }
 
       // --- SMS (solo plan Pro + Twilio configurado + toggle activo) ---
-      if (twilioReady && isPro && client?.phone && business?.sms_reminders_enabled && twilioSmsNumber) {
+      if (twilioReady && isPro && client.phone && business?.sms_reminders_enabled && twilioSmsNumber) {
         const messageBody = renderTemplate(business?.reminder_message_template, {
-          clientName: client.full_name ?? "",
+          clientName: client.name,
           businessName: business?.name ?? "",
           serviceName: service?.name ?? "",
           date: dateLabel,
-          startTime: appt.start_time as string,
+          startTime: String(appt.start_time).slice(0, 5),
         });
 
         const { data: existingSms } = await supabase
@@ -209,7 +234,7 @@ Deno.serve(async (req: Request) => {
             accountSid: twilioAccountSid,
             apiKeySid: twilioApiKeySid,
             apiKeySecret: twilioApiKeySecret,
-            to: normalizePhone(client.phone),
+            to: client.phone,
             from: twilioSmsNumber,
             body: messageBody,
           });
@@ -220,7 +245,7 @@ Deno.serve(async (req: Request) => {
             sentSms++;
           } else {
             failed++;
-            errors.push(`sms ${appt.id}: ${result.error}`);
+            errors.push(`sms ${appt.id}: provider error`);
           }
         }
       }
@@ -233,6 +258,7 @@ Deno.serve(async (req: Request) => {
         sentSms,
         skipped,
         failed,
+        trialReminders,
         twilioReady,
         errors,
       }),
@@ -273,16 +299,16 @@ function reminderEmailHtml(data: {
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background-color:#ffffff;border-radius:12px;overflow:hidden;">
             <tr><td style="background-color:#059669;padding:24px 32px;text-align:center;"><h1 style="margin:0;color:#ffffff;font-size:20px;">Recordatorio de cita</h1></td></tr>
             <tr><td style="padding:32px;">
-              <p style="margin:0 0 8px;color:#374151;">Hola <strong>${data.clientName}</strong>,</p>
-              <p style="margin:0 0 24px;color:#6b7280;">Te recordamos que tienes una cita mañana con <strong>${data.businessName}</strong>.</p>
+              <p style="margin:0 0 8px;color:#374151;">Hola <strong>${escapeReminderHtml(data.clientName)}</strong>,</p>
+              <p style="margin:0 0 24px;color:#6b7280;">Te recordamos que tienes una cita mañana con <strong>${escapeReminderHtml(data.businessName)}</strong>.</p>
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f3f4f6;border-radius:8px;padding:16px;">
-                <tr><td style="padding:8px 16px;color:#6b7280;font-size:14px;">Servicio</td><td style="padding:8px 16px;color:#111827;font-weight:600;">${data.serviceName}</td></tr>
-                <tr><td style="padding:8px 16px;color:#6b7280;font-size:14px;">Fecha</td><td style="padding:8px 16px;color:#111827;font-weight:600;">${data.date}</td></tr>
-                <tr><td style="padding:8px 16px;color:#6b7280;font-size:14px;">Hora</td><td style="padding:8px 16px;color:#111827;font-weight:600;">${data.startTime} - ${data.endTime}</td></tr>
+                <tr><td style="padding:8px 16px;color:#6b7280;font-size:14px;">Servicio</td><td style="padding:8px 16px;color:#111827;font-weight:600;">${escapeReminderHtml(data.serviceName)}</td></tr>
+                <tr><td style="padding:8px 16px;color:#6b7280;font-size:14px;">Fecha</td><td style="padding:8px 16px;color:#111827;font-weight:600;">${escapeReminderHtml(data.date)}</td></tr>
+                <tr><td style="padding:8px 16px;color:#6b7280;font-size:14px;">Hora</td><td style="padding:8px 16px;color:#111827;font-weight:600;">${escapeReminderHtml(data.startTime)} - ${escapeReminderHtml(data.endTime)}</td></tr>
               </table>
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:24px;">
                 <tr><td align="center" style="padding:8px;">
-                  <a href="${data.cancelUrl}" style="display:inline-block;padding:12px 24px;font-size:14px;font-weight:600;text-decoration:none;color:#ffffff;background-color:#dc2626;border-radius:6px;">Cancelar cita</a>
+                  <a href="${escapeReminderHtml(data.cancelUrl)}" style="display:inline-block;padding:12px 24px;font-size:14px;font-weight:600;text-decoration:none;color:#ffffff;background-color:#dc2626;border-radius:6px;">Cancelar cita</a>
                 </td></tr>
               </table>
             </td></tr>

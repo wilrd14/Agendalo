@@ -1,26 +1,29 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Card, CardContent } from "@/components/ui/card";
+import Link from "next/link";
 import { Input } from "@/components/ui/input";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
-import { Users, Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Search } from "lucide-react";
+import { format } from "date-fns";
+import { es } from "date-fns/locale";
 
-interface ClientSummary {
-  client_id: string;
-  full_name: string;
-  email: string;
-  appointment_count: number;
-  completed_count: number;
-  last_appointment: string | null;
-  phone: string | null;
+import type { ClientSummary } from "@/lib/booking-contact";
+
+function formatDate(date: string | null) {
+  if (!date) return null;
+  return format(new Date(date + "T00:00:00"), "d MMM yyyy", { locale: es });
 }
+
+const dash = <span className="text-muted-foreground">—</span>;
 
 export default function ClientsList({
   clients,
+  publicUrl,
 }: {
   clients: ClientSummary[];
+  /** Ruta de la página pública de reservas, para el estado vacío. */
+  publicUrl?: string;
 }) {
   const [search, setSearch] = useState("");
 
@@ -34,71 +37,146 @@ export default function ClientsList({
     );
   }, [clients, search]);
 
+  if (clients.length === 0) {
+    return (
+      <div className="bg-card px-6 py-10">
+        <p className="font-display text-4xl">Aún no tienes clientes</p>
+        <p className="mt-3 max-w-prose text-sm text-muted-foreground">
+          Cada persona que reserve desde tu página aparecerá aquí, con sus
+          citas y la fecha de su última visita.
+        </p>
+        <Link
+          href={publicUrl ?? "/overview"}
+          target={publicUrl ? "_blank" : undefined}
+          className="mt-5 inline-block text-sm font-semibold underline"
+        >
+          {publicUrl ? "Abrir mi página de reservas" : "Volver al inicio"}
+        </Link>
+      </div>
+    );
+  }
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-2 md:w-80">
-        <Search className="h-4 w-4 text-muted-foreground" />
-        <Input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Buscar cliente..."
-        />
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative sm:w-80">
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            type="search"
+            aria-label="Buscar cliente"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar cliente..."
+            className="pl-9"
+          />
+        </div>
+        <p className="text-sm text-muted-foreground tabular" aria-live="polite">
+          {search
+            ? `${filtered.length} de ${clients.length} clientes`
+            : clients.length === 1
+              ? "1 cliente"
+              : `${clients.length} clientes`}
+        </p>
       </div>
 
       {filtered.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center">
-            <Users className="mx-auto h-12 w-12 text-muted-foreground/50 mb-3" />
-            <p className="text-muted-foreground">
-              {clients.length === 0
-                ? "Aún no tienes clientes. Cuando alguien reserve, aparecerá aquí."
-                : "No hay clientes que coincidan con tu búsqueda."}
-            </p>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filtered.map((client) => (
-            <Card key={client.client_id}>
-              <CardContent className="p-4">
-                <div className="flex items-center gap-3 mb-3">
-                  <Avatar>
-                    <AvatarFallback className="bg-emerald-100 text-emerald-700">
-                      {client.full_name?.charAt(0)?.toUpperCase() ?? "?"}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="min-w-0">
-                    <p className="font-medium text-foreground truncate">
-                      {client.full_name}
-                    </p>
-                    <p className="text-sm text-muted-foreground truncate">
-                      {client.email}
-                    </p>
-                  </div>
-                </div>
-                {client.phone && (
-                  <p className="text-sm text-muted-foreground mb-2">📞 {client.phone}</p>
-                )}
-                <div className="flex gap-2">
-                  <Badge variant="secondary">
-                    {client.appointment_count} citas
-                  </Badge>
-                  <Badge
-                    variant="outline"
-                    className="text-emerald-700 border-emerald-200"
-                  >
-                    {client.completed_count} completadas
-                  </Badge>
-                </div>
-                {client.last_appointment && (
-                  <p className="text-xs text-muted-foreground mt-3">
-                    Última cita: {client.last_appointment}
-                  </p>
-                )}
-              </CardContent>
-            </Card>
-          ))}
+        <div className="bg-card px-6 py-8">
+          <p className="font-semibold">
+            No hay clientes que coincidan con tu búsqueda.
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Busca por nombre o correo.
+          </p>
+          <Button variant="outline" className="mt-5" onClick={() => setSearch("")}>
+            Borrar búsqueda
+          </Button>
         </div>
+      ) : (
+        <>
+          {/* Escritorio y tableta: tabla */}
+          <div className="hidden bg-card md:block">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-foreground text-left text-xs text-muted-foreground">
+                  <th scope="col" className="px-4 py-3 font-medium">Cliente</th>
+                  <th scope="col" className="px-4 py-3 font-medium">Teléfono</th>
+                  <th scope="col" className="px-4 py-3 text-right font-medium">Citas</th>
+                  <th scope="col" className="px-4 py-3 text-right font-medium">Completadas</th>
+                  <th scope="col" className="px-4 py-3 text-right font-medium">Última cita</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filtered.map((client) => (
+                  <tr key={client.contact_id}>
+                    <td className="max-w-0 w-[40%] px-4 py-3">
+                      <span className="block truncate font-semibold text-foreground">
+                        {client.full_name}
+                      </span>
+                      <span className="block truncate text-muted-foreground">
+                        {client.email || "Sin correo"}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 tabular">
+                      {client.phone ? (
+                        <a href={`tel:${client.phone}`} className="hover:underline">
+                          {client.phone}
+                        </a>
+                      ) : (
+                        dash
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right font-semibold tabular">
+                      {client.appointment_count}
+                    </td>
+                    <td className="px-4 py-3 text-right tabular">
+                      {client.completed_count}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right tabular">
+                      {formatDate(client.last_appointment) ?? dash}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Teléfono: lista de dos líneas */}
+          <ul className="divide-y divide-border bg-card md:hidden">
+            {filtered.map((client) => (
+              <li key={client.contact_id} className="px-4 py-3">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="min-w-0 truncate font-semibold">
+                    {client.full_name}
+                  </span>
+                  <span className="shrink-0 text-sm font-semibold tabular">
+                    {client.appointment_count === 1
+                      ? "1 cita"
+                      : `${client.appointment_count} citas`}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate text-sm text-muted-foreground">
+                  {client.email || "Sin correo"}
+                </p>
+                <p className="mt-0.5 text-sm text-muted-foreground tabular">
+                  {client.phone ? (
+                    <a href={`tel:${client.phone}`} className="text-foreground underline">
+                      {client.phone}
+                    </a>
+                  ) : (
+                    "Sin teléfono"
+                  )}
+                  {" · "}
+                  {client.completed_count} completadas
+                  {client.last_appointment &&
+                    ` · última ${formatDate(client.last_appointment)}`}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );

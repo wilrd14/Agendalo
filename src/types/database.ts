@@ -190,7 +190,11 @@ export interface Database {
           id: string;
           business_id: string;
           service_id: string;
-          client_id: string;
+          client_id: string | null;
+          client_identity_verified: boolean;
+          client_contact_name: string | null;
+          client_contact_email: string | null;
+          client_contact_phone: string | null;
           employee_id: string | null;
           date: string;
           start_time: string;
@@ -208,7 +212,11 @@ export interface Database {
           id?: string;
           business_id: string;
           service_id: string;
-          client_id: string;
+          client_id?: string | null;
+          client_identity_verified?: boolean;
+          client_contact_name?: string | null;
+          client_contact_email?: string | null;
+          client_contact_phone?: string | null;
           employee_id?: string | null;
           date: string;
           start_time: string;
@@ -226,7 +234,11 @@ export interface Database {
           id?: string;
           business_id?: string;
           service_id?: string;
-          client_id?: string;
+          client_id?: string | null;
+          client_identity_verified?: boolean;
+          client_contact_name?: string | null;
+          client_contact_email?: string | null;
+          client_contact_phone?: string | null;
           employee_id?: string | null;
           date?: string;
           start_time?: string;
@@ -317,6 +329,8 @@ export interface Database {
           id: string;
           business_id: string;
           service_id: string;
+          /** Empleado elegido al reservar (migración 0022). */
+          employee_id: string | null;
           client_name: string | null;
           client_email: string | null;
           client_phone: string | null;
@@ -341,6 +355,7 @@ export interface Database {
           id?: string;
           business_id: string;
           service_id: string;
+          employee_id?: string | null;
           client_name?: string | null;
           client_email?: string | null;
           client_phone?: string | null;
@@ -364,6 +379,7 @@ export interface Database {
           id?: string;
           business_id?: string;
           service_id?: string;
+          employee_id?: string | null;
           client_name?: string | null;
           client_email?: string | null;
           client_phone?: string | null;

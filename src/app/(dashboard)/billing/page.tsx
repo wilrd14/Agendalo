@@ -1,4 +1,4 @@
-﻿import { createClient } from "@/lib/supabase/server";
+import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 import BillingManager from "@/components/billing/billing-manager";
 
@@ -16,7 +16,7 @@ export default async function BillingPage() {
 
   const { data: business } = await supabase
     .from("businesses")
-    .select("id, name")
+    .select("id, name, onboarding_plan")
     .eq("owner_id", user.id)
     .maybeSingle();
 
@@ -25,14 +25,15 @@ export default async function BillingPage() {
   }
 
   return (
-    <div>
+    <div className="mx-auto max-w-6xl">
       <div className="mb-6">
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Facturación</h1>
-        <p className="text-sm text-muted-foreground">
+        <h1 className="font-display text-5xl md:text-6xl text-foreground">Facturación</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
           Gestiona tu suscripción y planes de {business.name}
         </p>
       </div>
-      <BillingManager />
+      <BillingManager preferredPlan={business.onboarding_plan === "pro" || business.onboarding_plan === "basic"
+        ? business.onboarding_plan : null} />
     </div>
   );
 }

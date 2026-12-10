@@ -1,392 +1,372 @@
 "use client";
 
-import { useState } from "react";
-import { SITE_HOST } from "@/lib/utils";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { useSupabaseBrowser } from "@/lib/use-supabase-browser";
+import { ChevronLeft, ChevronRight, Plus, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { toast } from "sonner";
-import { ChevronLeft, ChevronRight, Check } from "lucide-react";
+import { TimeSelect } from "@/components/availability/time-select";
+import { EMPLOYEE_LIMITS, PLAN_NAMES } from "@/lib/plans";
+import {
+  businessInput, employeeInput, hoursInput, onboardingInput, paypalEmailInput,
+  serviceInput, transferInput, type OnboardingInput,
+} from "@/lib/onboarding";
+import { SITE_HOST } from "@/lib/utils";
 
 const DAYS = [
-  { value: 1, label: "Lunes" },
-  { value: 2, label: "Martes" },
-  { value: 3, label: "Miércoles" },
-  { value: 4, label: "Jueves" },
-  { value: 5, label: "Viernes" },
-  { value: 6, label: "Sábado" },
-  { value: 0, label: "Domingo" },
-];
-
-type DayState = {
-  active: boolean;
-  start: string;
-  end: string;
+  [1, "Lunes"], [2, "Martes"], [3, "Miércoles"], [4, "Jueves"], [5, "Viernes"],
+  [6, "Sábado"], [0, "Domingo"],
+] as const;
+const labels = {
+  plan: "Plan", business: "Negocio", employees: "Empleados", services: "Servicios",
+  paypal: "PayPal", transfer: "Transferencia",
 };
+type Step = keyof typeof labels;
+const slugify = (name: string) => name.toLowerCase().normalize("NFD")
+  .replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)+/g, "");
 
-export default function OnboardingForm({
-  userId,
-  userEmail,
-}: {
-  userId: string;
-  userEmail: string;
-}) {
+export default function OnboardingForm({ ownerName }: { ownerName: string }) {
   const router = useRouter();
-  const supabase = useSupabaseBrowser();
-
-  const [step, setStep] = useState(1);
+  const [step, setStep] = useState<Step>("plan");
+  const [plan, setPlan] = useState<OnboardingInput["plan"] | null>(null);
+  const [business, setBusiness] = useState({ name: "", slug: "", phone: "", description: "", address: "" });
+  const [customSlug, setCustomSlug] = useState(false);
+  const [days, setDays] = useState(DAYS.map(([day]) => ({ day, active: false, start: "09:00", end: "18:00" })));
+  const [employees, setEmployees] = useState([{ id: 0, name: ownerName, specialty: "" }]);
+  const [services, setServices] = useState([{ id: 0, name: "", duration: "30", price: "" }]);
+  const [nextRowId, setNextRowId] = useState(1);
+  const [paypalEmail, setPayPalEmail] = useState("");
+  const [transferEnabled, setTransferEnabled] = useState(true);
+  const [transfer, setTransfer] = useState({ bankName: "", holder: "", number: "", notes: "" });
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [approvedPlan, setApprovedPlan] = useState<OnboardingInput["plan"] | null>(null);
 
-  // Step 1: Business info
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [phone, setPhone] = useState("");
-  const [address, setAddress] = useState("");
+  useEffect(() => {
+    let mounted = true;
+    void fetch("/api/onboarding/trial", { cache: "no-store" }).then((res) => res.json()).then(({ trial }) => {
+      if (!mounted || (trial?.plan !== "basic" && trial?.plan !== "pro")) return;
+      setPlan(trial.plan);
+      if (trial.approved) {
+        setApprovedPlan(trial.plan);
+        setStep("business");
+      }
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
 
-  // Step 2: Availability
-  const [days, setDays] = useState<Record<number, DayState>>(() => {
-    const init: Record<number, DayState> = {};
-    DAYS.forEach((d) => {
-      init[d.value] = { active: false, start: "09:00", end: "18:00" };
+  const steps: Step[] = ["plan", "business", "employees", "services", ...(plan === "pro" ? ["paypal" as const] : []), "transfer"];
+  const current = steps.indexOf(step);
+  const hours = days.filter((entry) => entry.active).map(({ day, start, end }) => ({ day, start, end }));
+  const limit = plan ? EMPLOYEE_LIMITS[plan] : EMPLOYEE_LIMITS.basic;
+  const serviceRows = services.map(({ name, duration, price }) => ({
+    name, duration: duration.trim() ? Number(duration) : NaN, price: price.trim() ? Number(price) : NaN,
+  }));
+  const changeStep = (next: Step) => {
+    setError("");
+    setStep(next);
+  };
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (loading) return;
+    setError("");
+    switch (step) {
+      case "plan":
+        if (!plan) return setError("Elige un plan para continuar.");
+        if (employees.length > limit) setEmployees(employees.slice(0, limit));
+        if (approvedPlan !== plan) {
+          setLoading(true);
+          try {
+            const res = await fetch("/api/onboarding/trial", { method: "POST",
+              headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plan }) });
+            const trial = await res.json();
+            if (!res.ok) return setError(trial.error || "No pudimos iniciar la prueba.");
+            if (trial.approveUrl) { window.location.assign(trial.approveUrl); return; }
+            if (!trial.approved) return setError("PayPal no confirmó la autorización.");
+            setApprovedPlan(plan);
+            changeStep("business");
+          } catch {
+            setError("No pudimos contactar con PayPal. Intenta de nuevo.");
+          } finally {
+            setLoading(false);
+          }
+          return;
+        }
+        break;
+      case "business":
+        if (!businessInput.safeParse(business).success) return setError("Completa el nombre, un teléfono válido y el enlace del negocio.");
+        if (!hoursInput.safeParse(hours).success) return setError("Revisa los horarios. El cierre debe ser posterior a la apertura.");
+        break;
+      case "employees":
+        if (employees.length > limit || !employees.every((row) => employeeInput.safeParse(row).success)) {
+          return setError("Completa el nombre de cada empleado y respeta el límite del plan.");
+        }
+        break;
+      case "services":
+        if (!serviceRows.every((row) => serviceInput.safeParse(row).success)) {
+          return setError("Revisa el nombre, la duración y el precio de cada servicio.");
+        }
+        break;
+      case "paypal":
+        if (paypalEmail.trim() && !paypalEmailInput.safeParse(paypalEmail).success) {
+          return setError("Escribe un correo válido de tu cuenta de PayPal o déjalo vacío.");
+        }
+        break;
+      case "transfer":
+        if (transferEnabled && !transferInput.safeParse(transfer).success) {
+          return setError("Completa el banco, el titular y el número de cuenta.");
+        }
+        break;
+    }
+
+    if (step !== "transfer") return changeStep(steps[current + 1]);
+
+    const input = onboardingInput.safeParse({
+      plan, business, hours, employees, services: serviceRows,
+      paypalEmail: plan === "pro" ? paypalEmail.trim() || null : null,
+      transfer: transferEnabled ? transfer : null,
     });
-    return init;
-  });
+    if (!input.success) return setError("Revisa los datos de configuración antes de terminar.");
 
-  const [slug, setSlug] = useState("");
-
-  const toggleDay = (dayValue: number) => {
-    setDays((prev) => ({
-      ...prev,
-      [dayValue]: { ...prev[dayValue], active: !prev[dayValue].active },
-    }));
-  };
-
-  const updateDayTime = (
-    dayValue: number,
-    field: "start" | "end",
-    value: string
-  ) => {
-    setDays((prev) => ({
-      ...prev,
-      [dayValue]: { ...prev[dayValue], [field]: value },
-    }));
-  };
-
-  const slugify = (str: string) => {
-    return str
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/(^-|-$)+/g, "");
-  };
-
-  const handleNameChange = (val: string) => {
-    setName(val);
-    if (!slug) setSlug(slugify(val));
-  };
-
-  const handleSubmit = async () => {
     setLoading(true);
     try {
-      const finalSlug = slug || slugify(name);
-
-      // Check slug availability
-      const { data: existing } = await supabase
-        .from("businesses")
-        .select("id")
-        .eq("slug", finalSlug)
-        .maybeSingle();
-
-      if (existing) {
-        toast.error("Esa URL ya está en uso. Prueba otra.");
-        setStep(3);
-        setLoading(false);
+      const response = await fetch("/api/onboarding", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input.data),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        if (data.field === "slug") setStep("business");
+        setError(data.error ?? "No pudimos guardar la configuración. Intenta de nuevo.");
         return;
       }
-
-      // Create business
-      const { data: business, error: bizError } = await supabase
-        .from("businesses")
-        .insert({
-          owner_id: userId,
-          name,
-          slug: finalSlug,
-          description: description || null,
-          phone,
-          email: userEmail,
-          address: address || null,
-        })
-        .select()
-        .single();
-
-      if (bizError) throw bizError;
-
-      // Insert availability for active days
-      const activeDays = DAYS.filter((d) => days[d.value]?.active);
-      if (activeDays.length > 0) {
-        const availabilityRows = activeDays.map((d) => ({
-          business_id: business.id,
-          day_of_week: d.value,
-          start_time: days[d.value].start,
-          end_time: days[d.value].end,
-          is_active: true,
-        }));
-
-        const { error: availError } = await supabase
-          .from("availability")
-          .insert(availabilityRows);
-
-        if (availError) throw availError;
+      let trialActive = false;
+      if (data.subscriptionId) {
+        try {
+          const result = await fetch("/api/billing/activate", { method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ subscriptionId: data.subscriptionId }) });
+          trialActive = result.ok && (await result.json()).active === true;
+        } catch { /* Billing shows the pending activation for a safe retry. */ }
       }
-
-      toast.success("¡Negocio creado exitosamente!");
-      router.push("/overview");
+      if (trialActive) toast.success("Tu prueba gratuita ya está activa.");
+      else toast.info("Tu configuración se guardó. Verifica la activación de la prueba en Facturación.");
+      router.replace("/billing");
       router.refresh();
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Error al crear el negocio";
-      toast.error(message);
+    } catch {
+      setError("No pudimos guardar la configuración. Intenta de nuevo.");
     } finally {
       setLoading(false);
     }
-  };
+  }
 
   return (
-    <div className="max-w-2xl mx-auto">
-      <div className="text-center mb-8">
-        <h1 className="text-2xl font-bold text-foreground">Crea tu negocio</h1>
-        <p className="text-muted-foreground">
-          Configura tu negocio para comenzar a recibir reservas
+    <div className="mx-auto max-w-2xl">
+      <header className="mb-8">
+        <h1 className="font-display text-5xl text-foreground md:text-6xl">Crea tu negocio</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Configura tu página de reservas y las formas de cobro de tu negocio.
         </p>
-      </div>
-
-      {/* Step indicator */}
-      <div className="flex items-center justify-center gap-2 mb-8">
-        {[1, 2, 3].map((n) => (
-          <div key={n} className="flex items-center gap-2">
-            <div
-              className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold ${
-                step >= n ? "bg-primary text-white" : "bg-muted text-muted-foreground"
-              }`}
-            >
-              {step > n ? <Check className="h-4 w-4" /> : n}
-            </div>
-            {n < 3 && (
-              <div
-                className={`w-12 h-0.5 ${
-                  step > n ? "bg-primary" : "bg-muted"
-                }`}
-              />
-            )}
-          </div>
+      </header>
+      <ol aria-label="Pasos" className="mb-6 grid grid-cols-3 gap-3 sm:flex">
+        {steps.map((item, index) => (
+          <li key={item} aria-current={item === step ? "step" : undefined} className="min-w-0 flex-1 text-xs sm:text-sm">
+            <span aria-hidden="true" className={index <= current ? "mb-2 block h-1 bg-primary" : "mb-2 block h-1 bg-muted"} />
+            <span className={item === step ? "font-semibold text-foreground" : "text-muted-foreground"}>
+              {index + 1}. {labels[item]}
+            </span>
+          </li>
         ))}
-      </div>
+      </ol>
 
-      {/* Step 1: Business info */}
-      {step === 1 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Datos del negocio</CardTitle>
-            <CardDescription>
-              Esta información aparecerá en tu página pública.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="name">Nombre del negocio *</Label>
-              <Input
-                id="name"
-                value={name}
-                onChange={(e) => handleNameChange(e.target.value)}
-                placeholder="Ej: Barbería El Corte"
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="description">Descripción</Label>
-              <Textarea
-                id="description"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Describe brevemente tu negocio y servicios"
-                rows={3}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="phone">Teléfono de contacto *</Label>
-              <Input
-                id="phone"
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+1 809 000 0000"
-                required
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="address">Dirección (opcional)</Label>
-              <Input
-                id="address"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="Dirección de tu negocio"
-              />
-            </div>
-          </CardContent>
-          <div className="flex justify-end p-6">
-            <Button
-              disabled={!name || !phone}
-              onClick={() => setStep(2)}
-            >
-              Continuar <ChevronRight className="ml-2 h-4 w-4" />
-            </Button>
-          </div>
-        </Card>
-      )}
-
-      {/* Step 2: Availability */}
-      {step === 2 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Horarios de atención</CardTitle>
-            <CardDescription>
-              Selecciona los días y horas en que atiendes. Estos definen la
-              disponibilidad para tus clientes.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {DAYS.map((d) => (
-              <div
-                key={d.value}
-                className="flex items-center gap-4 p-3 bg-muted rounded-md"
-              >
-                <input
-                  type="checkbox"
-                  checked={days[d.value]?.active}
-                  onChange={() => toggleDay(d.value)}
-                  className="h-4 w-4"
-                />
-                <span className="w-24 font-medium text-foreground/80">
-                  {d.label}
+      <form onSubmit={submit} className="space-y-5 bg-card p-4 sm:p-6">
+        {step === "plan" && (
+          <fieldset className="space-y-4">
+            <legend className="text-lg font-bold">Elige tu plan</legend>
+            <p className="text-sm text-muted-foreground">US$0 hoy. Autoriza en PayPal para empezar una prueba de 14 días. Después se renovará mensualmente, a menos que canceles antes del primer cobro. Revisa la fecha de cobro en PayPal. Te avisaremos por correo 3 días y 1 día antes.</p>
+            {(["basic", "pro"] as const).map((item) => (
+              <label key={item} className="flex cursor-pointer items-start gap-3 border border-border p-4 has-checked:border-primary">
+                <input type="radio" name="plan" checked={plan === item} onChange={() => setPlan(item)} className="mt-1 accent-primary" />
+                <span>
+                  <span className="block font-semibold">{PLAN_NAMES[item]} · {item === "pro" ? "US$170" : "US$85"}/mes después de la prueba</span>
+                  <span className="text-sm text-muted-foreground">
+                    {item === "pro" ? "Hasta 5 empleados. Transferencias y PayPal al activar Pro." : "1 empleado. Cobros por transferencia."}
+                  </span>
                 </span>
-                <div className="flex items-center gap-2 flex-1">
-                  <Input
-                    type="time"
-                    value={days[d.value]?.start}
-                    onChange={(e) =>
-                      updateDayTime(d.value, "start", e.target.value)
-                    }
-                    disabled={!days[d.value]?.active}
-                    className="w-32"
-                  />
-                  <span className="text-muted-foreground">a</span>
-                  <Input
-                    type="time"
-                    value={days[d.value]?.end}
-                    onChange={(e) =>
-                      updateDayTime(d.value, "end", e.target.value)
-                    }
-                    disabled={!days[d.value]?.active}
-                    className="w-32"
-                  />
+              </label>
+            ))}
+          </fieldset>
+        )}
+
+        {step === "business" && (
+          <section className="space-y-4" aria-labelledby="business-step">
+            <h2 id="business-step" className="text-lg font-bold">Datos del negocio</h2>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="business-name" label="Nombre del negocio">
+                <Input id="business-name" autoComplete="organization" value={business.name} maxLength={100} required onChange={(event) => {
+                  const name = event.target.value;
+                  setBusiness({ ...business, name, slug: customSlug ? business.slug : slugify(name).slice(0, 64).replace(/-$/, "") });
+                }} />
+              </Field>
+              <Field id="business-phone" label="Teléfono de contacto">
+                <Input id="business-phone" type="tel" autoComplete="tel" value={business.phone} maxLength={35} required onChange={(event) => setBusiness({ ...business, phone: event.target.value })} />
+              </Field>
+            </div>
+            <Field id="business-address" label="Dirección (opcional)">
+              <Input id="business-address" autoComplete="street-address" value={business.address} maxLength={200} onChange={(event) => setBusiness({ ...business, address: event.target.value })} />
+            </Field>
+            <Field id="business-description" label="Descripción (opcional)">
+              <Textarea id="business-description" value={business.description} rows={2} maxLength={500} onChange={(event) => setBusiness({ ...business, description: event.target.value })} />
+            </Field>
+            <Field id="business-slug" label="Tu enlace público">
+              <div className="flex items-center gap-2">
+                <span className="shrink-0 text-sm text-muted-foreground">{SITE_HOST}/</span>
+                <Input id="business-slug" value={business.slug} maxLength={64} spellCheck={false} required onChange={(event) => {
+                  setCustomSlug(true);
+                  setBusiness({ ...business, slug: event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "") });
+                }} />
+              </div>
+            </Field>
+            <fieldset className="space-y-2 border-t border-border pt-4">
+              <legend className="text-sm font-semibold">Horario del negocio</legend>
+              <p className="text-sm text-muted-foreground">Puedes configurarlo ahora o en el panel. Sin horario no se pueden hacer reservas.</p>
+              {DAYS.map(([day, label], index) => (
+                <div key={day} className="flex flex-wrap items-center gap-2">
+                  <label className="flex min-w-28 items-center gap-2 text-sm">
+                    <input type="checkbox" checked={days[index].active} className="accent-primary" onChange={(event) => {
+                      const active = event.target.checked;
+                      setDays(days.map((row, i) => i === index ? { ...row, active } : row));
+                    }} />
+                    {label}
+                  </label>
+                  {days[index].active && (
+                    <>
+                      <TimeSelect aria-label={label + ", desde"} value={days[index].start} onChange={(start) => setDays(days.map((row, i) => i === index ? { ...row, start } : row))} />
+                      <TimeSelect aria-label={label + ", hasta"} value={days[index].end} onChange={(end) => setDays(days.map((row, i) => i === index ? { ...row, end } : row))} />
+                    </>
+                  )}
+                </div>
+              ))}
+            </fieldset>
+          </section>
+        )}
+
+        {step === "employees" && (
+          <section className="space-y-4" aria-labelledby="employee-step">
+            <h2 id="employee-step" className="text-lg font-bold">Crea tu equipo</h2>
+            <p className="text-sm text-muted-foreground">
+              {plan === "pro" ? "Puedes registrar hasta 5 empleados. Antes de activar Pro, solo el primero podrá recibir reservas." : "Basic permite un empleado. Si atiendes tú, usa tu nombre."}
+            </p>
+            {employees.map(({ id, name, specialty }, i) => (
+              <div key={id} className="space-y-3 border border-border p-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-semibold">Empleado {i + 1}</p>
+                  {i > 0 && <Button type="button" variant="ghost" aria-label={"Quitar empleado " + (i + 1)} onClick={() => setEmployees(employees.filter((row) => row.id !== id))}><Trash2 /></Button>}
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field id={"employee-name-" + id} label="Nombre">
+                    <Input id={"employee-name-" + id} value={name} maxLength={100} required onChange={(event) => setEmployees(employees.map((row) => row.id === id ? { ...row, name: event.target.value } : row))} />
+                  </Field>
+                  <Field id={"employee-specialty-" + id} label="Especialidad (opcional)">
+                    <Input id={"employee-specialty-" + id} value={specialty} maxLength={100} onChange={(event) => setEmployees(employees.map((row) => row.id === id ? { ...row, specialty: event.target.value } : row))} />
+                  </Field>
                 </div>
               </div>
             ))}
-            <div>
-              <Label className="mb-2 block">Tu URL pública</Label>
-              <div className="flex items-center gap-2">
-                <span className="text-muted-foreground">{SITE_HOST}/</span>
-                <Input
-                  value={slug}
-                  onChange={(e) => setSlug(slugify(e.target.value))}
-                  placeholder="mi-negocio"
-                  className="flex-1"
-                />
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Esta URL es la que compartirás con tus clientes para que
-                reserven.
-              </p>
-            </div>
-          </CardContent>
-          <div className="flex justify-between p-6">
-            <Button variant="ghost" onClick={() => setStep(1)}>
-              <ChevronLeft className="mr-2 h-4 w-4" /> Atrás
-            </Button>
-            <Button
-              disabled={!slug}
-              onClick={() => setStep(3)}
-            >
-              Revisar <ChevronRight className="ml-2 h-4 w-4" />
-            </Button>
-          </div>
-        </Card>
-      )}
+            {employees.length < limit && <Button type="button" variant="outline" onClick={() => {
+              setEmployees([...employees, { id: nextRowId, name: "", specialty: "" }]);
+              setNextRowId(nextRowId + 1);
+            }}><Plus /> Agregar empleado</Button>}
+          </section>
+        )}
 
-      {/* Step 3: Review & confirm */}
-      {step === 3 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Revisa tu configuración</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <p className="text-sm font-medium text-muted-foreground">Negocio</p>
-              <p className="font-medium text-foreground">{name}</p>
-              {description && (
-                <p className="text-sm text-muted-foreground">{description}</p>
-              )}
-              <p className="text-sm text-muted-foreground">📞 {phone}</p>
-              {address && (
-                <p className="text-sm text-muted-foreground">📍 {address}</p>
-              )}
-            </div>
-            <div className="border-t pt-3">
-              <p className="text-sm font-medium text-muted-foreground mb-2">
-                URL pública
-              </p>
-              <p className="text-emerald-600 font-medium">
-                {SITE_HOST}/{slug}
-              </p>
-            </div>
-            <div className="border-t pt-3">
-              <p className="text-sm font-medium text-muted-foreground mb-2">
-                Horarios de atención
-              </p>
-              <div className="space-y-1">
-                {DAYS.filter((d) => days[d.value]?.active).map((d) => (
-                  <p key={d.value} className="text-sm text-foreground/80">
-                    {d.label}: {days[d.value].start} - {days[d.value].end}
-                  </p>
-                ))}
-                {DAYS.filter((d) => days[d.value]?.active).length === 0 && (
-                  <p className="text-sm text-amber-600">
-                    No has seleccionado ningún día. Tus clientes no podrán
-                    reservar.
-                  </p>
-                )}
+        {step === "services" && (
+          <section className="space-y-4" aria-labelledby="services-step">
+            <h2 id="services-step" className="text-lg font-bold">Crea tus servicios</h2>
+            <p className="text-sm text-muted-foreground">Agrega al menos uno. Puedes editarlos o agregar más desde tu panel.</p>
+            {services.map(({ id, name, duration, price }, i) => (
+              <div key={id} className="space-y-3 border border-border p-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-semibold">Servicio {i + 1}</p>
+                  {i > 0 && <Button type="button" variant="ghost" aria-label={"Quitar servicio " + (i + 1)} onClick={() => setServices(services.filter((row) => row.id !== id))}><Trash2 /></Button>}
+                </div>
+                <Field id={"service-name-" + id} label="Nombre del servicio">
+                  <Input id={"service-name-" + id} value={name} maxLength={100} required onChange={(event) => setServices(services.map((row) => row.id === id ? { ...row, name: event.target.value } : row))} />
+                </Field>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field id={"service-duration-" + id} label="Duración (minutos)">
+                    <Input id={"service-duration-" + id} type="number" min={5} max={1440} value={duration} required onChange={(event) => setServices(services.map((row) => row.id === id ? { ...row, duration: event.target.value } : row))} />
+                  </Field>
+                  <Field id={"service-price-" + id} label="Precio (RD$)">
+                    <Input id={"service-price-" + id} type="number" min={0} max={99999999.99} step="0.01" value={price} required onChange={(event) => setServices(services.map((row) => row.id === id ? { ...row, price: event.target.value } : row))} />
+                  </Field>
+                </div>
               </div>
-            </div>
-          </CardContent>
-          <div className="flex justify-between p-6">
-            <Button variant="ghost" onClick={() => setStep(2)}>
-              <ChevronLeft className="mr-2 h-4 w-4" /> Atrás
-            </Button>
-            <Button
-              onClick={handleSubmit}
-              disabled={loading}
-              className="bg-primary hover:bg-primary/90"
-            >
-              {loading ? "Creando..." : "Crear negocio"}
-            </Button>
-          </div>
-        </Card>
-      )}
+            ))}
+            {services.length < 30 && <Button type="button" variant="outline" onClick={() => {
+              setServices([...services, { id: nextRowId, name: "", duration: "30", price: "" }]);
+              setNextRowId(nextRowId + 1);
+            }}><Plus /> Agregar servicio</Button>}
+          </section>
+        )}
+
+        {step === "paypal" && (
+          <section className="space-y-4" aria-labelledby="paypal-step">
+            <h2 id="paypal-step" className="text-lg font-bold">Recibe pagos por PayPal</h2>
+            <p className="text-sm text-muted-foreground">Usa el correo de la cuenta de PayPal del negocio. El cobro se habilita cuando tu plan Pro esté vigente.</p>
+            <Field id="paypal-email" label="Correo electrónico de PayPal (opcional)">
+              <Input id="paypal-email" type="email" value={paypalEmail} maxLength={254} onChange={(event) => setPayPalEmail(event.target.value)} />
+            </Field>
+          </section>
+        )}
+
+        {step === "transfer" && (
+          <section className="space-y-4" aria-labelledby="transfer-step">
+            <h2 id="transfer-step" className="text-lg font-bold">Recibe transferencias</h2>
+            <p className="text-sm text-muted-foreground">Estos son los datos que verán los clientes al elegir transferencia.</p>
+            <label className="flex items-center gap-2 text-sm font-semibold">
+              <input type="checkbox" checked={transferEnabled} className="accent-primary" onChange={(event) => setTransferEnabled(event.target.checked)} />
+              Aceptar transferencias bancarias
+            </label>
+            {transferEnabled && (
+              <>
+                <Field id="bank-name" label="Banco">
+                  <Input id="bank-name" value={transfer.bankName} maxLength={100} required onChange={(event) => setTransfer({ ...transfer, bankName: event.target.value })} />
+                </Field>
+                <Field id="bank-holder" label="Titular de la cuenta">
+                  <Input id="bank-holder" value={transfer.holder} maxLength={120} required onChange={(event) => setTransfer({ ...transfer, holder: event.target.value })} />
+                </Field>
+                <Field id="bank-number" label="Número de cuenta">
+                  <Input id="bank-number" value={transfer.number} maxLength={50} required onChange={(event) => setTransfer({ ...transfer, number: event.target.value })} />
+                </Field>
+                <Field id="bank-notes" label="Instrucciones de pago (opcional)">
+                  <Textarea id="bank-notes" value={transfer.notes} maxLength={500} onChange={(event) => setTransfer({ ...transfer, notes: event.target.value })} />
+                </Field>
+              </>
+            )}
+          </section>
+        )}
+
+        {error && <p role="alert" className="border-l-2 border-destructive pl-3 text-sm text-destructive">{error}</p>}
+        <footer className="flex justify-between gap-3 border-t border-border pt-5">
+          {current > 0
+            ? <Button type="button" variant="ghost" disabled={loading} onClick={() => changeStep(steps[current - 1])}><ChevronLeft /> Atrás</Button>
+            : <span />}
+          <Button type="submit" disabled={loading}>
+            {loading ? "Guardando…" : step === "transfer" ? "Crear negocio e iniciar prueba" : step === "plan" && approvedPlan !== plan ? "Autorizar prueba en PayPal" : "Continuar"}
+            {step !== "transfer" && <ChevronRight />}
+          </Button>
+        </footer>
+      </form>
     </div>
   );
+}
+
+function Field({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
+  return <div className="space-y-2"><Label htmlFor={id}>{label}</Label>{children}</div>;
 }

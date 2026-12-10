@@ -57,3 +57,8 @@ scripts/qa/node_modules/
 
 # scroll-craft workspace (assets/builds pesados)
 /scrollcraft/
+
+# cloudflare
+/.open-next/
+/.wrangler/
+.dev.vars

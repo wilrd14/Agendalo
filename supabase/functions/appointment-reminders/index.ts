@@ -74,7 +74,7 @@ Deno.serve(async (req: Request) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const resendApiKey = Deno.env.get("RESEND_API_KEY")!;
-    const siteUrl = Deno.env.get("SITE_URL") ?? "https://agendalo.us";
+    const siteUrl = Deno.env.get("SITE_URL") ?? "https://agendalo.dev";
     const cronSecret = Deno.env.get("CRON_SECRET") ?? "";
     const emailFrom = Deno.env.get("EMAIL_FROM") ?? "Agendalo <notifications@wilrd14.dev>";
 

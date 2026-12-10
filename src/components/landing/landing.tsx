@@ -125,7 +125,7 @@ export function Landing() {
               </div>
               <Link className="quiet-link login" href="/login">Entrar</Link>
             </div>
-            <p className="linkchip" data-sc-parallax="0.5" aria-hidden="true">agendalo.us/losprimos</p>
+            <p className="linkchip" data-sc-parallax="0.5" aria-hidden="true">agendalo.dev/losprimos</p>
             <Divider labels={<><span>Por chat</span><span>Con Agendalo</span></>} />
             <a className="wordmark mark-mobile" href="#top">Agendalo</a>
           </div>
@@ -173,7 +173,7 @@ export function Landing() {
             <div className="side side--app">
               <div className="app-stack">
                 <div className="booking" aria-label="Ejemplo: reserva en la página de Barbería Los Primos">
-                  <header><b>Barbería Los Primos</b><span>agendalo.us/losprimos</span></header>
+                  <header><b>Barbería Los Primos</b><span>agendalo.dev/losprimos</span></header>
                   <div className="step step--service">
                     <h3>Servicio</h3>
                     <ul className="opts">

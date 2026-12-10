@@ -20,7 +20,7 @@ Agendamiento + cobro pensado para el mercado dominicano: precios de referencia e
 ## Operating Context
 - Suscripción mensual: Basic y Pro, con 14 días de prueba. Precios de referencia RD$5,000 / RD$10,000; cobrados por PayPal en USD (US$85 / US$170, decidido el 3 nov 2026).
 - Pro: hasta 5 empleados, depósitos, reportes CSV/PDF, recordatorios SMS (SMS/Twilio diferido a una versión futura).
-- Dominio de producción previsto: `agendalo.us` (aún no comprado). Deploy previsto en Cloudflare.
+- Dominio de producción previsto: `agendalo.dev` (aún no comprado). Deploy previsto en Cloudflare.
 
 ## Capabilities and Constraints
 - Next.js 16 (App Router) + Supabase + Tailwind v4 + shadcn/ui + TypeScript. Emails con Resend. Pagos con PayPal (sandbox y live).

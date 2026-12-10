@@ -2,6 +2,11 @@
 
 Sistema de Reservas SaaS (Next.js 16 + Supabase + Tailwind + shadcn/ui + TypeScript).
 
+## 10 de diciembre de 2026
+
+- **Dominio:** el dominio de producción es `agendalo.dev` (ya comprado; reemplaza a `agendalo.us` en código y docs).
+- **Integración de fixes** en `release/integracion-fixes`: primera renovación PayPal, límites entre negocios (RLS), actualización de dependencias, privacidad de contactos de invitados y rate limit atómico.
+
 ## 4 de noviembre de 2026
 
 ### Rediseño UI «Afiche de fiesta» — integradas todas las pantallas

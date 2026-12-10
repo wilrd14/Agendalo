@@ -142,7 +142,7 @@ Acordeón con preguntas:
 - **Title:** "Agendalo — Reservas online para tu negocio".
 - **Description:** "Gestiona y cobra tus reservas online con tu propia página. Prueba
   gratis 14 días. Hecho para negocios de República Dominicana y LATAM."
-- **URL principal:** `https://agendalo.us` (o el dominio que se adquiera).
+- **URL principal:** `https://agendalo.dev` (o el dominio que se adquiera).
 - **Open Graph / imagen de preview:** captura del producto.
 
 ---

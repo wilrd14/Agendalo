@@ -1,6 +1,6 @@
 # Prioridades — Agendalo
 
-Actualizado: 3 de noviembre de 2026. Enfoque actual: **pulir lo que existe y probarlo**. Twilio/SMS queda para una versión futura. Dominio de producción previsto: **agendalo.us** (aún sin comprar).
+Actualizado: 3 de noviembre de 2026. Enfoque actual: **pulir lo que existe y probarlo**. Twilio/SMS queda para una versión futura. Dominio de producción previsto: **agendalo.dev** (aún sin comprar).
 
 ## P0 — En curso
 
@@ -8,7 +8,7 @@ Actualizado: 3 de noviembre de 2026. Enfoque actual: **pulir lo que existe y pro
 |---|---|---|---|
 | 1 | Rediseño del UI (nuevo mundo visual): landing en `/`, página pública de reserva, login/registro y dashboard | Claude (dirección) + subagentes por superficie | Eligiendo dirección visual |
 | 2 | Crear planes de suscripción PayPal (Basic US$85, Pro US$170) con un script reutilizable; IDs de sandbox en `.env.local` | Subagente (`feat/paypal-planes`) | En curso |
-| 3 | Dominio `agendalo.us` en código y docs; quitar la promesa de "sin comisión" | Subagente (`docs/dominio-us-comision`) | En curso |
+| 3 | Dominio `agendalo.dev` en código y docs; quitar la promesa de "sin comisión" | Subagente (`docs/dominio-us-comision`) | En curso |
 | 4 | Tests automatizados: `src/lib/ics.ts`, `appointments-manager`, `services-manager`, `payments-list` | Subagente (`test/cobertura-managers-ics`) | En curso |
 
 ## P1 — Pruebas manuales en sandbox (después del rediseño, para no probar dos veces)
@@ -34,10 +34,10 @@ Las ejecuta un subagente con el navegador, una a la vez, con cuentas de prueba d
 
 ## P3 — Antes de producción
 
-- Comprar `agendalo.us`, configurar Cloudflare y hacer el deploy.
-- Verificar el dominio en Resend y cambiar `EMAIL_FROM` a `notifications@agendalo.us`.
+- Comprar `agendalo.dev`, configurar Cloudflare y hacer el deploy.
+- Verificar el dominio en Resend y cambiar `EMAIL_FROM` a `notifications@agendalo.dev`.
 - Variables de producción con las keys **live** de PayPal (`PAYPAL_ENV=live`), crear los planes live con el script y crear el webhook para obtener `PAYPAL_WEBHOOK_ID` (necesita la URL pública).
-- Secretos de la Edge Function `appointment-reminders` en Supabase (`SITE_URL=https://agendalo.us`, `EMAIL_FROM`, etc.).
+- Secretos de la Edge Function `appointment-reminders` en Supabase (`SITE_URL=https://agendalo.dev`, `EMAIL_FROM`, etc.).
 
 ## P4 — Funcionalidad nueva (Módulo 4)
 

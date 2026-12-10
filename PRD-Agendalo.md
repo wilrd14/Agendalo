@@ -2,7 +2,7 @@
 
 ## Información General
 - **Nombre del Proyecto:** Agendalo
-- **Dominio:** agendalo.us
+- **Dominio:** agendalo.dev
 - **Fecha:** 31 de agosto de 2026
 - **Versión:** 1.0
 - **Estado:** Aprobado
@@ -297,7 +297,7 @@ Para justificar el valor premium y aumentar la rentabilidad, el Plan Pro incluye
 
 ### 7.2 Resend (Email)
 - **Uso:** Emails transaccionales (confirmaciones, recordatorios)
-- **Envío desde:** notifications@agendalo.us
+- **Envío desde:** notifications@agendalo.dev
 
 ### 7.3 Twilio (SMS)
 - **Uso:** SMS de recordatorio opcional
@@ -351,7 +351,7 @@ Para justificar el valor premium y aumentar la rentabilidad, el Plan Pro incluye
 ## 11. Deploy
 - **Estado actual:** Local (desarrollo/pruebas)
 - **Plataforma futura:** Vercel
-- **Dominio:** agendalo.us (pendiente de compra)
+- **Dominio:** agendalo.dev (pendiente de compra)
 - **SSL:** Automático (cuando se deploye)
 - **Variables de entorno:** .env.local (local), Vercel Environment Variables (producción)
 
@@ -380,7 +380,7 @@ PAYPAL_CLIENT_SECRET=
 PAYPAL_WEBHOOK_ID=
 
 # App
-NEXT_PUBLIC_SITE_URL=https://agendalo.us
+NEXT_PUBLIC_SITE_URL=https://agendalo.dev
 NEXT_PUBLIC_APP_NAME=Agendalo
 
 # Google Calendar
@@ -415,7 +415,7 @@ GOOGLE_CLIENT_SECRET=
 - **Auth:** Supabase RLS (Row Level Security)
 - **Validación:** Zod schemas en todas las API routes
 - **Sanitización:** DOMPurify para contenido HTML
-- **CORS:** Configurar para agendalo.us
+- **CORS:** Configurar para agendalo.dev
 - **Rate limiting:** En Edge Functions
 - **Secrets:** Nunca en frontend
 
@@ -490,7 +490,7 @@ GOOGLE_CLIENT_SECRET=
 
 ### Fase 4: Deploy (Semana 4)
 - Deploy a Vercel
-- Dominio agendalo.us
+- Dominio agendalo.dev
 - Testing completo
 - Documentación
 - Launch

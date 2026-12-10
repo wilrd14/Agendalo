@@ -8,6 +8,7 @@ const reserved = new Set([
   "api", "auth", "login", "register", "forgot-password", "reset-password",
   "onboarding", "overview", "appointments", "calendar", "services", "employees",
   "clients", "settings", "payments", "billing", "history", "paypal-return", "paypal-cancel",
+  "terminos", "privacidad", "cancelar", "verify-email",
 ]);
 
 export const businessInput = z.object({

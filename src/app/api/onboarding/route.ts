@@ -23,17 +23,21 @@ export async function POST(req: NextRequest) {
     if (!lease) return fail("Hay otra operación de cuenta en curso.", 409);
     try {
       const { data: checkout, error: readError } = await service.from("onboarding_trial_checkouts")
-        .select("plan,paypal_subscription_id,created_at").eq("owner_id",user.id).maybeSingle();
+        .select("plan,paypal_subscription_id,paddle_subscription_id,created_at").eq("owner_id",user.id).maybeSingle();
       if (readError) throw readError;
       if (!checkout || checkout.plan !== input.data.plan || Date.now() - Date.parse(checkout.created_at) >= 2*60*60*1000) {
-        return fail("Autoriza en PayPal la prueba del plan elegido antes de crear el negocio.", 409);
+        return fail("Inicia la prueba del plan elegido antes de crear el negocio.", 409);
       }
-      const detail = await getPaypalSubscription(checkout.paypal_subscription_id);
-      if (detail.status !== "APPROVED") return fail("PayPal todavía no confirma la autorización para tu prueba.", 409);
-      const { error: approveError } = await service.from("onboarding_trial_checkouts")
-        .update({ approved_at: new Date().toISOString() }).eq("owner_id",user.id)
-        .eq("paypal_subscription_id",checkout.paypal_subscription_id);
-      if (approveError) throw approveError;
+      // Con Paddle el webhook ya dejó la fila aprobada (approved_at); la RPC lo exige.
+      const paddle = Boolean(checkout.paddle_subscription_id);
+      if (!paddle) {
+        const detail = await getPaypalSubscription(checkout.paypal_subscription_id);
+        if (detail.status !== "APPROVED") return fail("PayPal todavía no confirma la autorización para tu prueba.", 409);
+        const { error: approveError } = await service.from("onboarding_trial_checkouts")
+          .update({ approved_at: new Date().toISOString() }).eq("owner_id",user.id)
+          .eq("paypal_subscription_id",checkout.paypal_subscription_id);
+        if (approveError) throw approveError;
+      }
       const { data: businessId, error } = await service.rpc("complete_business_onboarding", {
         p_owner_id: user.id, p_config: input.data,
       });
@@ -41,6 +45,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Ese enlace ya está en uso. Elige otro.", field: "slug" }, { status: 409 });
       }
       if (error) throw error;
+      if (paddle) return NextResponse.json({ success: true, subscriptionId: null, activated: true });
       const { data: subscription } = await service.from("subscriptions").select("id")
         .eq("business_id",businessId).eq("paypal_subscription_id",checkout.paypal_subscription_id).maybeSingle();
       return NextResponse.json({ success: true, subscriptionId: subscription?.id ?? null });

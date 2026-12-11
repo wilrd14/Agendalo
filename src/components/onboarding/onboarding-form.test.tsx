@@ -13,7 +13,7 @@ async function start(plan: "Basic" | "Pro") {
   render(<OnboardingForm ownerName="María" />);
   expect(screen.getByText("Elige tu plan")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("radio", { name: new RegExp("^" + plan) }));
-  fireEvent.click(screen.getByRole("button", { name: "Autorizar prueba en PayPal" }));
+  fireEvent.click(screen.getByRole("button", { name: "Iniciar prueba gratis" }));
   expect(await screen.findByRole("heading", { name: "Datos del negocio" })).toBeInTheDocument();
   fill("Nombre del negocio", "Estudio Azul");
   fill("Teléfono de contacto", "8095550101");

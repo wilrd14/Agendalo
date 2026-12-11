@@ -37,11 +37,11 @@ export async function POST() {
       // limpió): cancelar es dejar de cobrar, así que se dan de baja todas.
       const { data: subs } = await supabase
         .from("subscriptions")
-        .select("id,status,signup_trial,paypal_subscription_id,current_period_end,trial_ends_at")
+        .select("id,status,signup_trial,paypal_subscription_id,paddle_subscription_id,current_period_end,trial_ends_at")
         .eq("business_id", business.id)
         .in("status", [...BILLABLE_STATUSES, "approval_pending"]);
 
-      const billable = (subs ?? []).filter((s) => typeof s.paypal_subscription_id === "string" &&
+      const billable = (subs ?? []).filter((s) => (typeof s.paypal_subscription_id === "string" || typeof s.paddle_subscription_id === "string") &&
         (s.status !== "approval_pending" || s.signup_trial));
       if (billable.length === 0) {
         return NextResponse.json(
@@ -57,7 +57,7 @@ export async function POST() {
         // Conserva el plan hasta el fin del periodo pagado (next_billing_time
         // de PayPal, leído antes de cancelar).
         let subToCancel = sub;
-        if (sub.status === "approval_pending" && sub.signup_trial) {
+        if (sub.status === "approval_pending" && sub.signup_trial && sub.paypal_subscription_id) {
           const detail = await getPaypalSubscription(sub.paypal_subscription_id);
           if (detail.status === "APPROVED" || detail.status === "APPROVAL_PENDING") {
             const { error } = await service.from("subscriptions").update({ status: "expired" }).eq("id",sub.id);
@@ -74,7 +74,7 @@ export async function POST() {
 
       if (failed > 0) {
         return NextResponse.json(
-          { error: "No se pudo cancelar la suscripción en PayPal, intenta de nuevo." },
+          { error: "No se pudo cancelar la suscripción, intenta de nuevo." },
           { status: 502 }
         );
       }

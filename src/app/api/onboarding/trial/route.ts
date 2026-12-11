@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { acquireAccountOperation, releaseAccountOperation } from "@/lib/account-operation";
+import { createPaddleTrialTransaction, paddleEnabled } from "@/lib/paddle";
 import { createPaypalSubscription, getPaypalSubscription, cancelPaypalSubscription } from "@/lib/paypal";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { trialPlans, type TrialPlan, verifyFreeTrialPlan } from "@/lib/signup-trial";
@@ -26,6 +27,8 @@ export async function GET() {
       .eq("owner_id", user.id).maybeSingle();
     if (error) throw error;
     if (!data || Date.now() - Date.parse(data.created_at) >= age) return NextResponse.json({ trial: null });
+    // Paddle: la fila solo existe cuando el webhook ya confirmó la suscripción.
+    if (data.paddle_subscription_id) return NextResponse.json({ trial: { plan: data.plan, approved: true, approveUrl: null } });
     const detail = await getPaypalSubscription(data.paypal_subscription_id);
     if (!["APPROVED","APPROVAL_PENDING"].includes(detail.status)) return NextResponse.json({ trial: null });
     return NextResponse.json({ trial: { plan: data.plan, approved: detail.status === "APPROVED",
@@ -54,6 +57,15 @@ export async function POST(req: NextRequest) {
       if (business) return fail("Ya tienes un negocio. Gestiona el plan en Facturación.", 409);
       const { data: prev, error: readError } = await service.from("onboarding_trial_checkouts").select("*").eq("owner_id",user.id).maybeSingle();
       if (readError) throw readError;
+      if (paddleEnabled()) {
+        if (prev?.paddle_subscription_id && Date.now() - Date.parse(prev.created_at) < age) {
+          return prev.plan === selected
+            ? NextResponse.json({ approved: true, plan: selected })
+            : fail("Ya iniciaste tu prueba con otro plan. Termina de crear tu negocio con ese plan.", 409);
+        }
+        const txn = await createPaddleTrialTransaction(selected, user.id);
+        return NextResponse.json({ transactionId: txn.id, plan: selected, email: user.email });
+      }
       if (prev) {
         const detail = await getPaypalSubscription(prev.paypal_subscription_id);
         if (prev.plan === selected && Date.now() - Date.parse(prev.created_at) < age) {
@@ -84,7 +96,8 @@ export async function POST(req: NextRequest) {
     } finally {
       try { await releaseAccountOperation(service,user.id,lease); } catch { /* lease expires */ }
     }
-  } catch {
-    return fail("No pudimos iniciar la autorización con PayPal. Intenta de nuevo.", 503);
+  } catch (error) {
+    console.error("Onboarding trial checkout failed", error);
+    return fail("No pudimos iniciar la prueba. Intenta de nuevo.", 503);
   }
 }

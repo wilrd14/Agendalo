@@ -337,3 +337,37 @@ describe("prepareSubscriptionForAccountClosure", () => {
     expect(mockCancel).not.toHaveBeenCalled();
   });
 });
+
+describe("suscripciones de Paddle", () => {
+  const paddleSub = { id: "row1", paypal_subscription_id: null, paddle_subscription_id: "sub_p1" };
+  afterEach(() => vi.unstubAllGlobals());
+
+  const stubPaddle = (response: { ok: boolean; body: unknown }) => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: response.ok, status: response.ok ? 200 : 400, json: async () => response.body });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+
+  it("cancelar el plan programa la baja y conserva el acceso hasta esa fecha", async () => {
+    const fetchMock = stubPaddle({ ok: true, body: { data: { status: "active", scheduled_change: { action: "cancel", effective_at: "2026-12-25T00:00:00Z" } } } });
+    const { client, updates } = fakeSupabase();
+    expect(await cancelSubscriptionRow(client, paddleSub, "x", { keepAccess: true })).toBe(true);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ effective_from: "next_billing_period" });
+    expect(updates[0].values).toEqual({ status: "cancelled", current_period_end: "2026-12-25T00:00:00Z" });
+    expect(mockCancel).not.toHaveBeenCalled();
+  });
+
+  it("cerrar la cuenta cancela ya en Paddle", async () => {
+    const fetchMock = stubPaddle({ ok: true, body: { data: { status: "canceled" } } });
+    const { client } = fakeSupabase();
+    expect(await prepareSubscriptionForAccountClosure(client, { ...paddleSub, status: "active" })).toBe(true);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ effective_from: "immediately" });
+  });
+
+  it("si Paddle falla y la suscripción sigue viva, devuelve false", async () => {
+    stubPaddle({ ok: false, body: { data: { status: "active" }, error: {} } });
+    const { client, updates } = fakeSupabase();
+    expect(await cancelSubscriptionRow(client, paddleSub, "x")).toBe(false);
+    expect(updates).toHaveLength(0);
+  });
+});

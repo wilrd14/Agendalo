@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { cancelPaddleSubscription, paddleFetch, type PaddleSubscription } from "@/lib/paddle";
 import { cancelPaypalSubscription, getPaypalSubscription } from "@/lib/paypal";
 
 /** Estados en los que una suscripción puede seguir cobrando en PayPal. */
@@ -26,6 +27,7 @@ export interface SubscriptionRecord {
 interface SubscriptionRow {
   id: string;
   paypal_subscription_id: string | null;
+  paddle_subscription_id?: string | null;
   current_period_end?: string | null;
   trial_ends_at?: string | null;
 }
@@ -124,6 +126,34 @@ export async function cancelSubscriptionRow(
   const nowIso = new Date().toISOString();
   let periodEnd: string = nowIso;
 
+  if (sub.paddle_subscription_id) {
+    // keepAccess: Paddle cancela al final del periodo pagado (o de la prueba);
+    // si no, se cancela ya. Si ya estaba cancelada, se da por buena.
+    let canceled: PaddleSubscription | null = null;
+    try {
+      canceled = (await cancelPaddleSubscription(
+        sub.paddle_subscription_id,
+        keepAccess ? "next_billing_period" : "immediately"
+      )) as PaddleSubscription;
+    } catch (err) {
+      const detail = await paddleFetch<PaddleSubscription>(
+        `/subscriptions/${sub.paddle_subscription_id}`
+      ).catch(() => null);
+      if (detail?.status !== "canceled") {
+        console.error(`subscriptions: no se pudo cancelar ${sub.paddle_subscription_id}`, err);
+        return false;
+      }
+    }
+    if (keepAccess && canceled?.scheduled_change?.effective_at) {
+      periodEnd = canceled.scheduled_change.effective_at;
+    }
+    await supabase
+      .from("subscriptions")
+      .update({ status: "cancelled", current_period_end: periodEnd })
+      .eq("id", sub.id);
+    return true;
+  }
+
   if (keepAccess) {
     const fromPaypal = sub.paypal_subscription_id
       ? await paypalPeriodEnd(sub.paypal_subscription_id)
@@ -168,6 +198,9 @@ export async function prepareSubscriptionForAccountClosure(
   supabase: SupabaseClient,
   sub: SubscriptionRow & { status?: string | null; requires_server_activation?: boolean }
 ): Promise<boolean> {
+  if (sub.paddle_subscription_id) {
+    return cancelSubscriptionRow(supabase, sub, "El titular cerró su cuenta en Agendalo");
+  }
   if (!sub.paypal_subscription_id) return true;
   if (
     sub.requires_server_activation === true &&
@@ -194,7 +227,7 @@ export async function cancelSupersededSubscriptions(
 ): Promise<void> {
   const { data } = await supabase
     .from("subscriptions")
-    .select("id, paypal_subscription_id")
+    .select("id, paypal_subscription_id, paddle_subscription_id")
     .eq("business_id", businessId)
     .in("status", [...BILLABLE_STATUSES])
     .neq("id", keepId);

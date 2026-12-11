@@ -88,18 +88,19 @@ export async function POST(request: Request) {
       if (businessError || !businesses) return failure("No pudimos comprobar tus negocios. No se eliminó la cuenta.", 503);
 
       const { data: checkout, error: checkoutError } = await service.from("onboarding_trial_checkouts")
-        .select("paypal_subscription_id").eq("owner_id",user.id).maybeSingle();
+        .select("paypal_subscription_id,paddle_subscription_id").eq("owner_id",user.id).maybeSingle();
       if (checkoutError) return failure("No pudimos revisar tu prueba. No se eliminó la cuenta.", 503);
       if (checkout && !await prepareSubscriptionForAccountClosure(service, {
         id: user.id, status: "approval_pending", requires_server_activation: true,
         paypal_subscription_id: checkout.paypal_subscription_id,
-      })) return failure("No pudimos confirmar el estado de tu prueba en PayPal. No se eliminó la cuenta.", 502);
+        paddle_subscription_id: checkout.paddle_subscription_id,
+      })) return failure("No pudimos confirmar el estado de tu prueba con el proveedor de pagos. No se eliminó la cuenta.", 502);
 
       for (const { id } of businesses) {
         // Expired is included because billing may expire a local checkout
         // before PayPal has made the external approval link terminal.
         const { data: subscriptions, error: readError } = await service.from("subscriptions")
-          .select("id, status, paypal_subscription_id, current_period_end, requires_server_activation")
+          .select("id, status, paypal_subscription_id, paddle_subscription_id, current_period_end, requires_server_activation")
           .eq("business_id", id)
           .in("status", ["active", "past_due", "approval_pending", "expired"]);
         if (readError || !subscriptions) {
@@ -108,7 +109,7 @@ export async function POST(request: Request) {
         for (const subscription of subscriptions) {
           const cancelled = await prepareSubscriptionForAccountClosure(service, subscription);
           if (!cancelled) {
-            return failure("PayPal no confirmó la cancelación de una suscripción. No se eliminó tu cuenta. Revisa Facturación o contacta con soporte antes de reintentar.", 502);
+            return failure("El proveedor de pagos no confirmó la cancelación de una suscripción. No se eliminó tu cuenta. Revisa Facturación o contacta con soporte antes de reintentar.", 502);
           }
         }
       }

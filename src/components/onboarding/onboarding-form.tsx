@@ -15,6 +15,7 @@ import {
   serviceInput, transferInput, type OnboardingInput,
 } from "@/lib/onboarding";
 import { SITE_HOST } from "@/lib/utils";
+import { payWithPaddle } from "@/lib/paddle-client";
 
 const DAYS = [
   [1, "Lunes"], [2, "Martes"], [3, "Miércoles"], [4, "Jueves"], [5, "Viernes"],
@@ -86,11 +87,23 @@ export default function OnboardingForm({ ownerName }: { ownerName: string }) {
             const trial = await res.json();
             if (!res.ok) return setError(trial.error || "No pudimos iniciar la prueba.");
             if (trial.approveUrl) { window.location.assign(trial.approveUrl); return; }
-            if (!trial.approved) return setError("PayPal no confirmó la autorización.");
+            if (trial.transactionId) {
+              if (!(await payWithPaddle(trial.transactionId, trial.email))) {
+                return setError("No se completó el pago. Puedes intentarlo de nuevo cuando quieras.");
+              }
+              // El webhook de Paddle confirma la prueba; se espera unos segundos.
+              let confirmed = false;
+              for (let i = 0; i < 15 && !confirmed; i++) {
+                await new Promise((r) => setTimeout(r, 2000));
+                const check = await fetch("/api/onboarding/trial", { cache: "no-store" }).then((r) => r.json());
+                confirmed = check.trial?.approved === true && check.trial.plan === plan;
+              }
+              if (!confirmed) return setError("Recibimos tu pago, pero aún no se confirma. Espera un momento y pulsa de nuevo.");
+            } else if (!trial.approved) return setError("No se confirmó el inicio de la prueba.");
             setApprovedPlan(plan);
             changeStep("business");
           } catch {
-            setError("No pudimos contactar con PayPal. Intenta de nuevo.");
+            setError("No pudimos iniciar la prueba. Intenta de nuevo.");
           } finally {
             setLoading(false);
           }
@@ -145,7 +158,7 @@ export default function OnboardingForm({ ownerName }: { ownerName: string }) {
         setError(data.error ?? "No pudimos guardar la configuración. Intenta de nuevo.");
         return;
       }
-      let trialActive = false;
+      let trialActive = data.activated === true;
       if (data.subscriptionId) {
         try {
           const result = await fetch("/api/billing/activate", { method: "POST",
@@ -188,7 +201,7 @@ export default function OnboardingForm({ ownerName }: { ownerName: string }) {
         {step === "plan" && (
           <fieldset className="space-y-4">
             <legend className="text-lg font-bold">Elige tu plan</legend>
-            <p className="text-sm text-muted-foreground">US$0 hoy. Autoriza en PayPal para empezar una prueba de 14 días. Después se renovará mensualmente, a menos que canceles antes del primer cobro. Revisa la fecha de cobro en PayPal. Te avisaremos por correo 3 días y 1 día antes.</p>
+            <p className="text-sm text-muted-foreground">US$0 hoy. Registra tu método de pago para empezar una prueba de 14 días. Después se renovará mensualmente, a menos que canceles antes del primer cobro. Revisa la fecha de cobro en la confirmación. Te avisaremos por correo 3 días y 1 día antes.</p>
             {(["basic", "pro"] as const).map((item) => (
               <label key={item} className="flex cursor-pointer items-start gap-3 border border-border p-4 has-checked:border-primary">
                 <input type="radio" name="plan" checked={plan === item} onChange={() => setPlan(item)} className="mt-1 accent-primary" />
@@ -358,7 +371,7 @@ export default function OnboardingForm({ ownerName }: { ownerName: string }) {
             ? <Button type="button" variant="ghost" disabled={loading} onClick={() => changeStep(steps[current - 1])}><ChevronLeft /> Atrás</Button>
             : <span />}
           <Button type="submit" disabled={loading}>
-            {loading ? "Guardando…" : step === "transfer" ? "Crear negocio e iniciar prueba" : step === "plan" && approvedPlan !== plan ? "Autorizar prueba en PayPal" : "Continuar"}
+            {loading ? "Guardando…" : step === "transfer" ? "Crear negocio e iniciar prueba" : step === "plan" && approvedPlan !== plan ? "Iniciar prueba gratis" : "Continuar"}
             {step !== "transfer" && <ChevronRight />}
           </Button>
         </footer>

@@ -1,9 +1,31 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { createServiceClient } from "@/lib/supabase/server";
 import { buttonVariants } from "@/components/ui/button";
 import { displayNameSize, formatMoney } from "@/components/booking/money";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ business: string }>;
+}): Promise<Metadata> {
+  const { business } = await params;
+  const { data } = await createServiceClient()
+    .from("businesses")
+    .select("name, slug, description")
+    .eq("slug", business)
+    .maybeSingle();
+  if (!data) return { title: "Negocio no encontrado", robots: { index: false } };
+  const description = data.description?.slice(0, 160) || `Reserva tu cita en línea con ${data.name}.`;
+  return {
+    title: `Reserva tu cita en ${data.name}`,
+    description,
+    alternates: { canonical: `/${data.slug}` },
+    openGraph: { title: data.name, description, url: `/${data.slug}`, type: "website" },
+  };
+}
 
 export default async function BusinessPage({
   params,

@@ -1,0 +1,47 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agendalo",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS",
+    "html_handling": "none"
+  },
+  "services": [
+    {
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "agendalo"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  },
+  "routes": [
+    {
+      "pattern": "agendalo.dev",
+      "custom_domain": true
+    },
+    {
+      "pattern": "www.agendalo.dev",
+      "custom_domain": true
+    }
+  ],
+  "vars": {
+    "PAYPAL_ENV": "live",
+    "EMAIL_FROM": "Agendalo <notifications@agendalo.dev>",
+    "NEXT_PUBLIC_SITE_URL": "https://agendalo.dev",
+    "NEXT_PUBLIC_SUPABASE_URL": "https://qjrnhcexzbrqntappvga.supabase.co",
+    "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_HrO4kC7L5UJCR6vlP6MVrg__sAcL07R",
+    "NEXT_PUBLIC_PAYPAL_CLIENT_ID": "BAAONVw9764SZRDil-tstt8RKo3RK497C5l2UBcyQ6D0MBF9OGS16H0brkMzRf8AMOL4_8EeNvbCzwQ-PQ",
+    "PAYPAL_PLAN_BASIC_ID": "P-5A160668WF378924NNMNTOFY",
+    "PAYPAL_PLAN_PRO_ID": "P-9GH160409L2335439NMNTOFY",
+    "PAYPAL_TRIAL_BASIC_ID": "P-7J17888527676781WNMNTOGA",
+    "PAYPAL_TRIAL_PRO_ID": "P-2VV02304EW5512603NMNTOGI",
+    "PAYPAL_WEBHOOK_ID": "0VV42415WU916424C"
+  }
+}

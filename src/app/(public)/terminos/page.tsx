@@ -4,7 +4,8 @@ import { LegalPage } from "@/components/legal/legal-page";
 import { LEGAL } from "@/lib/legal";
 
 export const metadata: Metadata = {
-  title: "Términos de uso — Agendalo",
+  title: "Términos de uso",
+  alternates: { canonical: "/terminos" },
   description: "Condiciones para usar Agendalo, la plataforma de reservas y cobros en línea.",
 };
 

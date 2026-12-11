@@ -3,7 +3,8 @@ import { LegalPage } from "@/components/legal/legal-page";
 import { LEGAL } from "@/lib/legal";
 
 export const metadata: Metadata = {
-  title: "Política de privacidad — Agendalo",
+  title: "Política de privacidad",
+  alternates: { canonical: "/privacidad" },
   description: "Qué datos personales recoge Agendalo, para qué los usa y cómo ejercer tus derechos.",
 };
 

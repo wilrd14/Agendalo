@@ -15,7 +15,7 @@ export async function sendTrialReminders(
   if (!options.apiKey) return report;
   const now = options.now.getTime();
   const { data, error } = await supabase.from("subscriptions")
-    .select("id,plan,trial_ends_at,businesses!inner(owner_id)")
+    .select("id,plan,trial_ends_at,paddle_subscription_id,businesses!inner(owner_id)")
     .eq("signup_trial",true).eq("status","active")
     .gt("trial_ends_at", options.now.toISOString())
     .lte("trial_ends_at", new Date(now+3*day).toISOString());
@@ -41,7 +41,15 @@ export async function sendTrialReminders(
         dateStyle: "long", timeStyle: "short", timeZone: "America/Santo_Domingo",
       }).format(new Date(row.trial_ends_at));
       const dashboard = new URL("/billing", options.siteUrl).href;
-      const price = row.plan === "pro" ? "US$170" : "US$85";
+      // Las pruebas de Paddle cobran los precios nuevos (más impuesto donde aplique);
+      // las de PayPal, el precio de su plan de PayPal.
+      const viaPaddle = Boolean(row.paddle_subscription_id);
+      const price = viaPaddle
+        ? (row.plan === "pro" ? "US$180" : "US$90")
+        : (row.plan === "pro" ? "US$170" : "US$85");
+      const charge = viaPaddle
+        ? `Paddle tiene programado el primer cobro de ${price} al mes para esa fecha, más impuesto si aplica en tu país.`
+        : `PayPal tiene programado el primer cobro de ${price} al mes para esa fecha.`;
       const response = await (options.fetcher ?? fetch)("https://api.resend.com/emails", {
         method: "POST",
         headers: { Authorization: `Bearer ${options.apiKey}`, "Content-Type": "application/json",
@@ -49,7 +57,7 @@ export async function sendTrialReminders(
         body: JSON.stringify({
           from: options.from, to: [user.email],
           subject: days === 1 ? "Tu prueba de Agendalo termina en 1 día" : "Tu prueba de Agendalo termina en 3 días",
-          text: `Tu prueba gratuita termina el ${date} (hora de Santo Domingo). PayPal tiene programado el primer cobro de ${price} al mes para esa fecha.\n\nSi no quieres continuar, cancela la renovación antes del primer cobro desde Facturación. Puedes conservar el acceso hasta el fin de la prueba sin pagar.\n\n${dashboard}`,
+          text: `Tu prueba gratuita termina el ${date} (hora de Santo Domingo). ${charge}\n\nSi no quieres continuar, cancela la renovación antes del primer cobro desde Facturación. Puedes conservar el acceso hasta el fin de la prueba sin pagar.\n\n${dashboard}`,
         }), signal: AbortSignal.timeout(12000),
       });
       if (!response.ok) { report.failed++; continue; }

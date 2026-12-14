@@ -38,6 +38,9 @@ interface PendingChange {
   signup_trial?: boolean;
 }
 
+/** Lo que cobran los planes de PayPal ya existentes (precio anterior). */
+const PAYPAL_USD: Record<Plan, string> = { basic: "US$85", pro: "US$170" };
+
 const planName = (plan: Plan | null | undefined) => (plan === "pro" ? "Pro" : "Basic");
 
 const longDate = (iso: string) =>
@@ -56,8 +59,8 @@ const plans: {
   {
     id: "basic",
     name: "Basic",
-    usdPrice: "US$85",
-    dopPrice: "RD$5,000",
+    usdPrice: "US$90",
+    dopPrice: "RD$5,600",
     tagline: "Para negocios que empiezan",
     features: [
       "1 empleado",
@@ -70,8 +73,8 @@ const plans: {
   {
     id: "pro",
     name: "Pro",
-    usdPrice: "US$170",
-    dopPrice: "RD$10,000",
+    usdPrice: "US$180",
+    dopPrice: "RD$11,200",
     tagline: "Para negocios en crecimiento",
     features: [
       "Todo lo de Basic",
@@ -375,7 +378,11 @@ export default function BillingManager({ preferredPlan = null }: { preferredPlan
                   <span className="text-muted-foreground">/ mes</span>
                 </p>
                 <p className="mt-2 text-sm text-muted-foreground">
-                  Se cobra <span className="font-semibold text-foreground tabular">{plan.usdPrice}</span> al mes por PayPal.
+                  {isCurrent && subscription?.paypal_subscription_id ? (
+                    <>Pagas <span className="font-semibold text-foreground tabular">{PAYPAL_USD[plan.id]}</span> al mes por PayPal, el precio con el que te suscribiste.</>
+                  ) : (
+                    <>Se cobra <span className="font-semibold text-foreground tabular">{plan.usdPrice}</span> al mes; el monto en pesos es aproximado. Si en tu país aplica impuesto, se suma al pagar.</>
+                  )}
                 </p>
 
                 <ul className="mt-6 mb-8 space-y-2.5 border-t border-border pt-5">

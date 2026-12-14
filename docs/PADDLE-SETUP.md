@@ -8,8 +8,13 @@ propia cuenta PayPal; Paddle no permite cobrar en nombre de terceros).
 
 | Plan  | Precio      | Ciclo   | Prueba  | Variable              |
 |-------|-------------|---------|---------|-----------------------|
-| Basic | 85.00 USD   | mensual | 14 días | `PADDLE_PRICE_BASIC`  |
-| Pro   | 170.00 USD  | mensual | 14 días | `PADDLE_PRICE_PRO`    |
+| Basic | 90.00 USD   | mensual | 14 días | `PADDLE_PRICE_BASIC`  |
+| Pro   | 180.00 USD  | mensual | 14 días | `PADDLE_PRICE_PRO`    |
+
+Los precios no incluyen impuestos (`tax_mode: external`): donde Paddle cobra
+impuesto, se suma en el checkout. En la República Dominicana Paddle no cobra
+impuesto. La comisión de Paddle (5% + 0.50 USD por cobro) sale del precio:
+Agendalo recibe unos 85.00 USD por Basic y 170.50 USD por Pro.
 
 Producto: **Agendalo**, categoría fiscal `saas`. En Paddle la prueba está en el
 precio (`trial_period`), así que un solo precio por plan sirve para el alta.
@@ -36,8 +41,10 @@ compilar: deben estar en el entorno del build.
    independiente de la cuenta live; créala solo si no existe). La config
    anterior de producción ya usaba un token `test_2cc7…` y dos precios
    sandbox (`pri_01m9hdbx048z…` y `pri_01m9hdbxc0qy…`): en
-   **Catalog → Products** revisa si son 85 y 170 USD/mes con 14 días de
-   prueba. Si coinciden, usa esos IDs y salta el paso 6.
+   **Catalog → Products** revisa si son 90 y 180 USD/mes, con 14 días de
+   prueba e impuesto aparte (*Tax: exclusive*). Si coinciden, usa esos IDs y
+   salta el paso 6. Si no (por ejemplo, si son de 85 y 170), archívalos y
+   corre el script.
 2. **Developer tools → Authentication → API keys**: crea una clave con permiso
    de lectura y escritura en *Products*, *Prices*, *Transactions*,
    *Subscriptions* y *Customers*. Empieza por `pdl_sdbx_`.
@@ -85,11 +92,10 @@ Solo cuando el sandbox funcione de punta a punta:
 
 ## Impuestos
 
-Paddle es *merchant of record* y calcula el impuesto según el país del
-cliente. Con el modo de impuestos por defecto de la cuenta, en muchos países
-el impuesto se suma a los 85/170 USD; con precios con impuesto incluido el
-cliente paga 85/170 y Agendalo recibe menos. Se elige en
-**Checkout → Checkout settings** (o con `tax_mode` en cada precio).
+Los precios se crean con impuesto aparte (`tax_mode: external`): el cliente
+paga 90/180 USD más el impuesto de su país donde Paddle lo cobra (por
+ejemplo, 16% en México), y Agendalo recibe lo mismo en todos los países. En
+la República Dominicana Paddle no cobra impuesto.
 
 ## Revisar si producción tiene una clave cargada
 

@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 /**
  * Crea (o reutiliza) en Paddle Billing el producto "Agendalo" y los precios
- * de la suscripción Basic y Pro, iguales a los planes de PayPal
- * (scripts/paypal-create-plans.mjs), e imprime los IDs listos para el entorno:
+ * de la suscripción Basic y Pro, e imprime los IDs listos para el entorno:
  *
  *   PADDLE_PRICE_BASIC=pri_...
  *   PADDLE_PRICE_PRO=pri_...
  *
- *   Basic: 85 USD/mes, 14 días de prueba
- *   Pro:   170 USD/mes, 14 días de prueba
+ *   Basic: 90 USD/mes, 14 días de prueba
+ *   Pro:   180 USD/mes, 14 días de prueba
+ *
+ * Los precios no incluyen impuestos (`tax_mode: external`): donde Paddle
+ * cobra impuesto, se suma en el checkout. En RD no se cobra impuesto.
  *
  * En Paddle la prueba vive en el precio (`trial_period`), así que un solo
  * precio por plan sirve para el alta con prueba. Paddle exige un método de
@@ -46,16 +48,16 @@ const PRICES = [
   {
     key: "basic",
     envVar: "PADDLE_PRICE_BASIC",
-    name: "Agendalo Basic - 85 USD/mes",
+    name: "Agendalo Basic - 90 USD/mes",
     description: "Plan Basic de Agendalo (mensual, 14 días de prueba)",
-    amount: "8500", // centavos
+    amount: "9000", // centavos
   },
   {
     key: "pro",
     envVar: "PADDLE_PRICE_PRO",
-    name: "Agendalo Pro - 170 USD/mes",
+    name: "Agendalo Pro - 180 USD/mes",
     description: "Plan Pro de Agendalo (mensual, 14 días de prueba)",
-    amount: "17000",
+    amount: "18000",
   },
 ];
 
@@ -192,6 +194,7 @@ function priceBody(productId, price) {
     unit_price: { amount: price.amount, currency_code: CURRENCY },
     billing_cycle: { interval: "month", frequency: 1 },
     trial_period: { interval: "day", frequency: TRIAL_DAYS },
+    tax_mode: "external",
     quantity: { minimum: 1, maximum: 1 },
     custom_data: { plan: price.key },
   };
@@ -204,7 +207,8 @@ function matches(existing, price) {
     existing.billing_cycle?.interval === "month" &&
     existing.billing_cycle?.frequency === 1 &&
     existing.trial_period?.interval === "day" &&
-    existing.trial_period?.frequency === TRIAL_DAYS
+    existing.trial_period?.frequency === TRIAL_DAYS &&
+    existing.tax_mode === "external"
   );
 }
 
@@ -215,7 +219,7 @@ async function ensurePrice(productId, price, existingPrices) {
     if (!matches(match, price)) {
       fail(
         `El precio existente "${price.name}" (${match.id}) no coincide con lo esperado ` +
-          `(${Number(price.amount) / 100} ${CURRENCY}/mes, ${TRIAL_DAYS} días de prueba). ` +
+          `(${Number(price.amount) / 100} ${CURRENCY}/mes, ${TRIAL_DAYS} días de prueba, impuesto aparte). ` +
           "Archívalo o renómbralo en Paddle y vuelve a ejecutar."
       );
     }

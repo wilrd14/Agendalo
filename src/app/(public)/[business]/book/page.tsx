@@ -31,7 +31,7 @@ export default async function BookPage({
     notFound();
   }
 
-  const { data: services } = await supabase
+  const { data: services } = await serviceSupabase
     .from("services")
     .select("id, name, description, duration_minutes, price, currency")
     .eq("business_id", businessData.id)

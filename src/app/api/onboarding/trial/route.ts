@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { acquireAccountOperation, releaseAccountOperation } from "@/lib/account-operation";
-import { createPaddleTrialTransaction, paddleEnabled } from "@/lib/paddle";
+import {
+  cancelPaddleSubscription,
+  cancelPaddleTransaction,
+  createPaddleTrialTransaction,
+  paddleEnabled,
+} from "@/lib/paddle";
+import { confirmPaddleSignupTrial } from "@/lib/paddle-billing";
 import { createPaypalSubscription, getPaypalSubscription, cancelPaypalSubscription } from "@/lib/paypal";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { trialPlans, type TrialPlan, verifyFreeTrialPlan } from "@/lib/signup-trial";
@@ -27,14 +33,19 @@ export async function GET() {
       .eq("owner_id", user.id).maybeSingle();
     if (error) throw error;
     if (!data || Date.now() - Date.parse(data.created_at) >= age) return NextResponse.json({ trial: null });
-    // Paddle: la fila solo existe cuando el webhook ya confirmó la suscripción.
-    if (data.paddle_subscription_id) return NextResponse.json({ trial: { plan: data.plan, approved: true, approveUrl: null } });
+    // Paddle: aprobada si el webhook ya guardó la suscripción o si Paddle
+    // confirma aquí el pago de la transacción.
+    if (data.paddle_subscription_id || data.paddle_transaction_id) {
+      const state = await confirmPaddleSignupTrial(service, user.id, data);
+      if (state === "failed") return NextResponse.json({ trial: null });
+      return NextResponse.json({ trial: { plan: data.plan, approved: state === "approved", approveUrl: null } });
+    }
     const detail = await getPaypalSubscription(data.paypal_subscription_id);
     if (!["APPROVED","APPROVAL_PENDING"].includes(detail.status)) return NextResponse.json({ trial: null });
     return NextResponse.json({ trial: { plan: data.plan, approved: detail.status === "APPROVED",
       approveUrl: detail.status === "APPROVAL_PENDING" && validApprovalUrl(data.approval_url) ? data.approval_url : null } });
   } catch {
-    return fail("No pudimos verificar la aprobación de PayPal. Intenta de nuevo.", 503);
+    return fail("No pudimos verificar la aprobación del pago. Intenta de nuevo.", 503);
   }
 }
 
@@ -58,12 +69,31 @@ export async function POST(req: NextRequest) {
       const { data: prev, error: readError } = await service.from("onboarding_trial_checkouts").select("*").eq("owner_id",user.id).maybeSingle();
       if (readError) throw readError;
       if (paddleEnabled()) {
-        if (prev?.paddle_subscription_id && Date.now() - Date.parse(prev.created_at) < age) {
-          return prev.plan === selected
-            ? NextResponse.json({ approved: true, plan: selected })
-            : fail("Ya iniciaste tu prueba con otro plan. Termina de crear tu negocio con ese plan.", 409);
+        // Un checkout anterior pudo pagarse sin que llegara el webhook.
+        let state: "approved" | "pending" | "failed" | null = prev?.paddle_subscription_id ? "approved" : null;
+        if (!state && prev?.paddle_transaction_id) state = await confirmPaddleSignupTrial(service, user.id, prev);
+        if (state === "approved") {
+          const { data: fresh } = await service.from("onboarding_trial_checkouts")
+            .select("plan,created_at,paddle_subscription_id").eq("owner_id", user.id).maybeSingle();
+          if (fresh?.paddle_subscription_id && Date.now() - Date.parse(fresh.created_at) < age) {
+            return fresh.plan === selected
+              ? NextResponse.json({ approved: true, plan: selected })
+              : fail("Ya iniciaste tu prueba con otro plan. Termina de crear tu negocio con ese plan.", 409);
+          }
+          // Prueba vieja sin negocio: se cancela ya para que nunca cobre.
+          if (fresh?.paddle_subscription_id) await cancelPaddleSubscription(fresh.paddle_subscription_id, "immediately");
+        } else if (state === "pending" && prev?.paddle_transaction_id) {
+          if (!(await cancelPaddleTransaction(prev.paddle_transaction_id))) {
+            return fail("Tu pago anterior se está confirmando. Espera un momento e intenta de nuevo.", 409);
+          }
         }
         const txn = await createPaddleTrialTransaction(selected, user.id);
+        const { error } = await service.from("onboarding_trial_checkouts").upsert({
+          owner_id: user.id, plan: selected, paddle_transaction_id: txn.id, paddle_subscription_id: null,
+          paypal_subscription_id: null, approval_url: null, trial_ends_at: null,
+          created_at: new Date().toISOString(), approved_at: null,
+        });
+        if (error) throw error;
         return NextResponse.json({ transactionId: txn.id, plan: selected, email: user.email });
       }
       if (prev) {

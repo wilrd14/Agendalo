@@ -1,14 +1,20 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { cancelPaddleSubscription, paddleFetch, type PaddleSubscription } from "@/lib/paddle";
+import {
+  cancelPaddleSubscription,
+  cancelPaddleTransaction,
+  getPaddleTransaction,
+  paddleFetch,
+  type PaddleSubscription,
+} from "@/lib/paddle";
 import { cancelPaypalSubscription, getPaypalSubscription } from "@/lib/paypal";
 
-/** Estados en los que una suscripción puede seguir cobrando en PayPal. */
+/** Estados en los que una suscripción puede seguir cobrando (PayPal o Paddle). */
 export const BILLABLE_STATUSES = ["active", "past_due"] as const;
 
 /** Estados que cuentan como «el negocio ya tuvo un plan pagado». */
 export const PAID_HISTORY_STATUSES = ["active", "past_due", "cancelled"] as const;
 
-/** Un cambio de plan sin aprobar en PayPal caduca a las 24 h. */
+/** Un cambio de plan sin aprobar (PayPal) o sin pagar (Paddle) caduca a las 24 h. */
 export const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
 
 export interface SubscriptionRecord {
@@ -16,6 +22,8 @@ export interface SubscriptionRecord {
   plan: "basic" | "pro" | null;
   status: string | null;
   paypal_subscription_id: string | null;
+  paddle_subscription_id?: string | null;
+  paddle_transaction_id?: string | null;
   current_period_start?: string | null;
   current_period_end: string | null;
   created_at?: string | null;
@@ -28,6 +36,7 @@ interface SubscriptionRow {
   id: string;
   paypal_subscription_id: string | null;
   paddle_subscription_id?: string | null;
+  paddle_transaction_id?: string | null;
   current_period_end?: string | null;
   trial_ends_at?: string | null;
 }
@@ -200,6 +209,21 @@ export async function prepareSubscriptionForAccountClosure(
 ): Promise<boolean> {
   if (sub.paddle_subscription_id) {
     return cancelSubscriptionRow(supabase, sub, "El titular cerró su cuenta en Agendalo");
+  }
+  if (sub.paddle_transaction_id) {
+    // Checkout de Paddle sin suscripción guardada: se anula; si ya se pagó,
+    // se cancela ya la suscripción que creó (no puede quedar cobrando).
+    const txn = await getPaddleTransaction(sub.paddle_transaction_id).catch(() => null);
+    if (!txn) return false;
+    if (txn.status === "canceled") return true;
+    if (txn.subscription_id) {
+      return cancelSubscriptionRow(
+        supabase,
+        { ...sub, paddle_subscription_id: txn.subscription_id },
+        "El titular cerró su cuenta en Agendalo"
+      );
+    }
+    return cancelPaddleTransaction(sub.paddle_transaction_id);
   }
   if (!sub.paypal_subscription_id) return true;
   if (

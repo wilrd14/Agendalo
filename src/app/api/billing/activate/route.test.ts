@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
   auth: vi.fn(), lease: vi.fn(), release: vi.fn(), business: vi.fn(),
-  sub: vi.fn(), get: vi.fn(), activate: vi.fn(), update: vi.fn(),
+  sub: vi.fn(), get: vi.fn(), activate: vi.fn(), update: vi.fn(), finalize: vi.fn(),
 }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ auth: { getUser: m.auth } }),
@@ -23,6 +23,7 @@ vi.mock("@/lib/paypal", () => ({ activatePaypalSubscription: m.activate, getPayp
 vi.mock("@/lib/subscriptions", () => ({
   isPendingStale: () => false, cancelSupersededSubscriptions: vi.fn(), expireOtherPendingSubscriptions: vi.fn(),
 }));
+vi.mock("@/lib/paddle-billing", () => ({ finalizePaddleCheckout: m.finalize }));
 import { POST } from "./route";
 
 const id = "d2a0fd56-23a4-4390-a5b0-e175c3e70e06";
@@ -65,5 +66,28 @@ describe("PayPal subscription activation", () => {
     expect(m.activate).toHaveBeenCalledWith("I-QA");
     expect(m.update).toHaveBeenCalledWith("id", id);
     expect(m.release).toHaveBeenCalled();
+  });
+});
+
+describe("Paddle checkout confirmation", () => {
+  beforeEach(() => {
+    m.sub.mockResolvedValue({ data: {
+      id, plan: "pro", paddle_transaction_id: "txn_1", paypal_subscription_id: null,
+      requires_server_activation: true, status: "approval_pending",
+    } });
+  });
+  it("activates only after Paddle confirms the payment", async () => {
+    m.finalize.mockResolvedValueOnce("pending");
+    const pending = await call();
+    expect(pending.status).toBe(202);
+    expect(await pending.json()).toEqual({ active: false });
+    m.finalize.mockResolvedValueOnce("active");
+    expect(await (await call()).json()).toEqual({ active: true });
+    expect(m.finalize).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id }), { ownerId: "owner", businessId: "biz" });
+    expect(m.get).not.toHaveBeenCalled();
+  });
+  it("rejects a transaction Paddle does not confirm for this business", async () => {
+    m.finalize.mockResolvedValueOnce("failed");
+    expect((await call()).status).toBe(409);
   });
 });

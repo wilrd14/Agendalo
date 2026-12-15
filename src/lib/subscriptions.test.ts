@@ -364,6 +364,26 @@ describe("suscripciones de Paddle", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ effective_from: "immediately" });
   });
 
+  it("cerrar la cuenta anula un checkout de Paddle sin pagar", async () => {
+    const fetchMock = stubPaddle({ ok: true, body: { data: { id: "txn_1", status: "ready" } } });
+    const { client } = fakeSupabase();
+    expect(await prepareSubscriptionForAccountClosure(client, {
+      id: "row2", paypal_subscription_id: null, paddle_transaction_id: "txn_1", status: "approval_pending",
+    })).toBe(true);
+    expect(fetchMock.mock.calls[1][0]).toMatch(/\/transactions\/txn_1$/);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ status: "canceled" });
+  });
+
+  it("cerrar la cuenta cancela ya la suscripción de un checkout que sí se pagó", async () => {
+    const fetchMock = stubPaddle({ ok: true, body: { data: { id: "txn_1", status: "completed", subscription_id: "sub_9" } } });
+    const { client } = fakeSupabase();
+    expect(await prepareSubscriptionForAccountClosure(client, {
+      id: "row2", paypal_subscription_id: null, paddle_transaction_id: "txn_1", status: "approval_pending",
+    })).toBe(true);
+    expect(fetchMock.mock.calls[1][0]).toMatch(/\/subscriptions\/sub_9\/cancel$/);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ effective_from: "immediately" });
+  });
+
   it("si Paddle falla y la suscripción sigue viva, devuelve false", async () => {
     stubPaddle({ ok: false, body: { data: { status: "active" }, error: {} } });
     const { client, updates } = fakeSupabase();

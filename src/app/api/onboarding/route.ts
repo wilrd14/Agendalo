@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { onboardingInput } from "@/lib/onboarding";
 import { acquireAccountOperation, releaseAccountOperation } from "@/lib/account-operation";
 import { getPaypalSubscription } from "@/lib/paypal";
+import { confirmPaddleSignupTrial } from "@/lib/paddle-billing";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 
 export const maxDuration = 60;
@@ -23,13 +24,17 @@ export async function POST(req: NextRequest) {
     if (!lease) return fail("Hay otra operación de cuenta en curso.", 409);
     try {
       const { data: checkout, error: readError } = await service.from("onboarding_trial_checkouts")
-        .select("plan,paypal_subscription_id,paddle_subscription_id,created_at").eq("owner_id",user.id).maybeSingle();
+        .select("plan,paypal_subscription_id,paddle_subscription_id,paddle_transaction_id,created_at").eq("owner_id",user.id).maybeSingle();
       if (readError) throw readError;
       if (!checkout || checkout.plan !== input.data.plan || Date.now() - Date.parse(checkout.created_at) >= 2*60*60*1000) {
         return fail("Inicia la prueba del plan elegido antes de crear el negocio.", 409);
       }
-      // Con Paddle el webhook ya dejó la fila aprobada (approved_at); la RPC lo exige.
-      const paddle = Boolean(checkout.paddle_subscription_id);
+      // Con Paddle, el webhook o la consulta a la transacción dejan la fila
+      // aprobada (approved_at y paddle_subscription_id); la RPC lo exige.
+      const paddle = Boolean(checkout.paddle_subscription_id || checkout.paddle_transaction_id);
+      if (paddle && await confirmPaddleSignupTrial(service, user.id, checkout) !== "approved") {
+        return fail("Paddle todavía no confirma el pago de tu prueba. Espera un momento e intenta de nuevo.", 409);
+      }
       if (!paddle) {
         const detail = await getPaypalSubscription(checkout.paypal_subscription_id);
         if (detail.status !== "APPROVED") return fail("PayPal todavía no confirma la autorización para tu prueba.", 409);

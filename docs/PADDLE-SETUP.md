@@ -65,7 +65,10 @@ compilar: deben estar en el entorno del build.
    node scripts/paddle-create-prices.mjs --env .env.local
    ```
    Copia las dos líneas `PADDLE_PRICE_BASIC=` y `PADDLE_PRICE_PRO=` a `.env.local`.
-7. **Developer tools → Notifications → New destination**:
+7. (Opcional para probar en local) **Developer tools → Notifications → New destination**.
+   La app confirma los pagos consultando la transacción en Paddle, así que el
+   alta y Facturación funcionan sin webhook; el webhook mantiene al día las
+   renovaciones, cobros fallidos y cancelaciones hechas fuera de la app:
    - URL: `https://<host de pruebas>/api/billing/paddle-webhook`
      (en local, un túnel como `cloudflared tunnel --url http://localhost:3000`).
    - Eventos: `subscription.created`, `subscription.activated`,
@@ -74,6 +77,24 @@ compilar: deben estar en el entorno del build.
    - Copia el *secret key* del destino a `PADDLE_WEBHOOK_SECRET`.
 8. Prueba un alta con la tarjeta de prueba `4242 4242 4242 4242`, cualquier
    fecha futura y CVC `100`.
+9. Aplica la migración `supabase/migrations/20261215120000_paddle_checkout.sql`
+   en la base de pruebas (guarda el id de la transacción del checkout).
+
+### Qué probar en sandbox
+
+| Caso | Dónde | Qué debe pasar |
+| --- | --- | --- |
+| Alta con prueba | `/onboarding` | Checkout de Paddle con 14 días gratis (US$0 hoy). Al pagar, sigue al paso del negocio. En Facturación: «Prueba gratuita hasta…», gestionado por Paddle. |
+| Cambiar de plan en prueba | Facturación → «Cambiar a Pro» | Diálogo: «hoy no se cobra nada». Al confirmar, el plan cambia y la prueba sigue igual. |
+| Cancelar | Facturación → «Cancelar suscripción» | Queda «Cancelada», con acceso hasta el fin de la prueba o del mes pagado. |
+| Reactivar | Tras cancelar → «Reactivar …» | Diálogo «Mantener plan»; se quita la baja programada en Paddle. |
+| Cambiar de plan pagado | Con la suscripción ya cobrando | Diálogo con el monto prorrateado que Paddle cobra (o acredita) hoy. Para no esperar 14 días, activa la prueba antes con la API de Paddle (`POST /subscriptions/{id}/activate`). |
+| Contratar sin plan | Negocio sin plan, o con plan de PayPal | Checkout de Paddle **sin prueba**: se cobra el primer mes. Al pagar, el plan queda activo y el de PayPal se cancela. |
+| Pago sin completar | Cerrar el checkout sin pagar | Facturación muestra «Pago sin completar» con «Retomar el pago» y «Descartar». |
+
+La prueba gratuita es solo para el alta: contratar de nuevo desde Facturación
+usa una copia del precio sin `trial_period`, con el mismo producto, monto e
+impuesto.
 
 ## 2. Live (producción)
 

@@ -6,6 +6,8 @@ import {
 } from "@/lib/paypal";
 import { BILLABLE_STATUSES } from "@/lib/subscriptions";
 import { acquireAccountOperation, releaseAccountOperation } from "@/lib/account-operation";
+import { paddleEnabled } from "@/lib/paddle";
+import { startPaddleBilling } from "@/lib/paddle-billing";
 
 export const maxDuration = 60;
 
@@ -20,15 +22,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "No autorizado" }, { status: 401 });
     }
 
-    const body: { plan?: string } = await req.json();
+    const body: { plan?: string; confirm?: boolean } = await req.json();
     const plan = body.plan as "basic" | "pro";
 
     if (plan !== "basic" && plan !== "pro") {
       return NextResponse.json({ error: "Plan inválido" }, { status: 400 });
     }
 
+    // Con Paddle configurado, Facturación contrata y cambia de plan en Paddle.
+    // Sin Paddle (producción hasta salir en vivo) sigue el flujo de PayPal.
+    const usePaddle = paddleEnabled();
     const planId = PAYPAL_PLANS[plan];
-    if (!planId) {
+    if (!usePaddle && !planId) {
       return NextResponse.json(
         { error: "Plan no configurado en el servidor" },
         { status: 500 }
@@ -58,6 +63,17 @@ export async function POST(req: NextRequest) {
     }
 
     try {
+      if (usePaddle) {
+        const result = await startPaddleBilling(serviceSupabase, {
+          ownerId: user.id,
+          email: user.email ?? null,
+          businessId: business.id,
+          plan,
+          confirm: body.confirm === true,
+        });
+        return NextResponse.json(result.body, { status: result.status });
+      }
+
       const { data: trialRows, error: trialLookupError } = await serviceSupabase.from("subscriptions")
         .select("status,created_at,trial_ends_at").eq("business_id",business.id).eq("signup_trial",true);
       if (trialLookupError) throw trialLookupError;
@@ -83,7 +99,7 @@ export async function POST(req: NextRequest) {
 
       const customId = `${business.id}:${user.id}`;
 
-      const subscription = await createPaypalSubscription(planId, customId);
+      const subscription = await createPaypalSubscription(planId!, customId);
 
       if (subscription.status !== "APPROVAL_PENDING" || !subscription.approveUrl) {
         return NextResponse.json(

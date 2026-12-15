@@ -99,6 +99,8 @@ export async function settlePaddleCheckouts(
   if (error) throw error;
   let activated = false;
   for (const row of (data ?? []) as (PaddleCheckoutRow & { created_at?: string | null })[]) {
+    // La consulta ya filtra; se repite aquí para no tocar nunca una fila vigente.
+    if (row.status !== "approval_pending" || !row.paddle_transaction_id) continue;
     if (stale && !isPendingStale(row)) continue;
     const result = await finalizePaddleCheckout(service, row, ids).catch(() => "pending" as const);
     if (result === "active") activated = true;

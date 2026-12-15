@@ -4,7 +4,7 @@ import { sendTrialReminders, trialReminderDays } from "../../supabase/functions/
 const day = 86400000;
 const end = "2026-12-18T10:00:00Z";
 const endMs = Date.parse(end);
-function database() {
+function database(extra = {}) {
   const sent = new Set();
   let active = true;
   return {
@@ -18,7 +18,7 @@ function database() {
         eq: (k, v) => { filters[k] = v; return q; },
         lte: () => q, gt: () => q,
         then: (cb) => cb({ data: active && selecting.includes("businesses") ? [{
-          id: "checkout", plan: "pro", trial_ends_at: end, businesses: { owner_id: "owner" },
+          id: "checkout", plan: "pro", trial_ends_at: end, businesses: { owner_id: "owner" }, ...extra,
         }] : [] }),
         maybeSingle: async () => ({
           data: table === "trial_reminder_receipts"
@@ -49,6 +49,18 @@ describe("trial reminder worker", () => {
     expect(m.text).toContain("https://agendalo.example/billing");
     db.setCancelled();
     expect(await run(0.25)).toEqual({ sent: 0, failed: 0 });
+  });
+  it("Paddle trials quote the new price and tax note", async () => {
+    const api = vi.fn().mockResolvedValue({ ok: true });
+    const db = database({ paddle_subscription_id: "sub_01" });
+    await sendTrialReminders(db, {
+      from: "agendalo@example.test", siteUrl: "https://agendalo.example", apiKey: "fixture",
+      now: new Date(endMs - 2.75 * day), fetcher: api,
+    });
+    const m = JSON.parse(api.mock.calls[0][1].body);
+    expect(m.text).toContain("Paddle tiene programado el primer cobro de US$180");
+    expect(m.text).toContain("impuesto");
+    expect(m.text).not.toContain("PayPal");
   });
   it("never schedules a reminder after the cutoff", () => {
     expect(trialReminderDays(end, endMs)).toBeNull();

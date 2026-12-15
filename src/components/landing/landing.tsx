@@ -49,11 +49,11 @@ const LEDGER: { hand: string; link: string; note?: string }[] = [
 
 const PLANS = [
   {
-    id: "basic", name: "Basic", for: "Para el negocio que atiende solo.", dop: "RD$5,000", usd: "US$85",
+    id: "basic", name: "Basic", for: "Para el negocio que atiende solo.", dop: "RD$5,600", usd: "US$90",
     features: ["Hasta 50 citas al mes", "1 empleado", "Tu página pública de reservas", "Confirmaciones y recordatorios por email", "Pago por transferencia bancaria"],
   },
   {
-    id: "pro", name: "Pro", for: "Para el negocio con equipo y cobro online.", dop: "RD$10,000", usd: "US$170",
+    id: "pro", name: "Pro", for: "Para el negocio con equipo y cobro online.", dop: "RD$11,200", usd: "US$180",
     features: ["Citas ilimitadas", "Hasta 5 empleados, cada uno con su horario", "Cobro online con PayPal", "Depósito para garantizar cada cita", "Reportes de pagos en CSV y PDF"],
   },
 ];
@@ -249,7 +249,7 @@ export function Landing() {
                 <h3 className="display" id={`plan-${plan.id}`}>{plan.name}</h3>
                 <p className="for">{plan.for}</p>
                 <p className="display price">{plan.dop}<span> /mes</span></p>
-                <p className="usd">Se cobra {plan.usd} al mes por PayPal.</p>
+                <p className="usd">Se cobra {plan.usd} al mes; el monto en pesos es aproximado. Si en tu país aplica impuesto, se suma al pagar.</p>
                 <ul>
                   {plan.features.map((f) => <li key={f}>{f}</li>)}
                 </ul>

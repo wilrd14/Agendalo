@@ -39,8 +39,10 @@ export default function TerminosPage() {
       <section>
         <h2>3. Planes, prueba gratuita y facturación</h2>
         <p>
-          Agendalo ofrece los planes Basic (RD$5,000 al mes, equivalente a US$85 por PayPal) y Pro (RD$10,000 al
-          mes, equivalente a US$170 por PayPal). Los precios vigentes se muestran en la página principal y en
+          Agendalo ofrece los planes Basic (US$90 al mes, unos RD$5,600) y Pro (US$180 al mes, unos RD$11,200).
+          El cobro se hace en dólares; el monto en pesos es aproximado. Donde la ley lo exige, el impuesto
+          correspondiente se suma al precio al pagar. Quien ya estaba suscrito por PayPal conserva su precio
+          anterior (US$85 o US$170) mientras mantenga esa suscripción. Los precios vigentes se muestran en la página principal y en
           Facturación, y pueden cambiar con aviso previo; el cambio no afecta al periodo ya pagado.
         </p>
         <p>

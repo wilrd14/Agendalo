@@ -206,7 +206,7 @@ export default function OnboardingForm({ ownerName }: { ownerName: string }) {
               <label key={item} className="flex cursor-pointer items-start gap-3 border border-border p-4 has-checked:border-primary">
                 <input type="radio" name="plan" checked={plan === item} onChange={() => setPlan(item)} className="mt-1 accent-primary" />
                 <span>
-                  <span className="block font-semibold">{PLAN_NAMES[item]} · {item === "pro" ? "US$170" : "US$85"}/mes después de la prueba</span>
+                  <span className="block font-semibold">{PLAN_NAMES[item]} · {item === "pro" ? "US$180" : "US$90"}/mes después de la prueba, más impuesto si aplica en tu país</span>
                   <span className="text-sm text-muted-foreground">
                     {item === "pro" ? "Hasta 5 empleados. Transferencias y PayPal al activar Pro." : "1 empleado. Cobros por transferencia."}
                   </span>

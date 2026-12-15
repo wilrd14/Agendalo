@@ -20,6 +20,7 @@ import {
   type BusyInterval,
 } from "@/lib/availability";
 import { formatMoney, formatUsd, usdEquivalent } from "@/components/booking/money";
+import TransferReceiptUpload from "@/components/booking/transfer-receipt-upload";
 
 interface BusinessProps {
   id: string;
@@ -123,6 +124,9 @@ export default function BookingFlow({
   const [confirmedAppointment, setConfirmedAppointment] =
     useState<ConfirmedAppointment | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Token secreto de la cita recién creada: con él el cliente sube el
+  // comprobante de transferencia en la pantalla de confirmación.
+  const [appointmentToken, setAppointmentToken] = useState<string | null>(null);
   // Con PayPal y transferencia activos, el cliente elige cómo paga.
   const [payWith, setPayWith] = useState<"paypal" | "transfer">("paypal");
   // Horas ocupadas del día elegido (null mientras se consultan).
@@ -257,6 +261,9 @@ export default function BookingFlow({
         computeEndTime(selectedTime, selectedService.duration_minutes);
 
       // El correo de confirmación lo envía el servidor al crear la cita.
+      setAppointmentToken(
+        typeof insertedAppt?.cancelToken === "string" ? insertedAppt.cancelToken : null
+      );
       setConfirmed(true);
       if (selectedDate) {
         const [ch, cm] = endTime.split(":").map(Number);
@@ -584,6 +591,10 @@ export default function BookingFlow({
                 </p>
               )}
             </section>
+          )}
+
+          {hasTransferDetails && appointmentToken && (
+            <TransferReceiptUpload token={appointmentToken} businessName={business.name} />
           )}
 
           <div className="flex flex-col gap-2">

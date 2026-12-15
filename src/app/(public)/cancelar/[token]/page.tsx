@@ -4,7 +4,9 @@ import { formatTime, nowInTimezone } from "@/lib/business-time";
 import { cancellationState } from "@/lib/cancellation";
 import CancelAppointment, {
   type CancelPoster,
+  type CancelReceipt,
 } from "@/components/booking/cancel-appointment";
+import type { TransferReceiptStatus } from "@/lib/transfer-receipt";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +30,7 @@ export default async function CancelPage({
   const { data: appointment } = await supabase
     .from("appointments")
     .select(
-      "status, date, start_time, end_time, services(name), businesses(name, slug, phone, timezone)"
+      "business_id, status, date, start_time, end_time, transfer_receipt_status, transfer_receipt_note, services(name), businesses(name, slug, phone, timezone)"
     )
     .eq("cancel_token", token)
     .maybeSingle();
@@ -60,5 +62,30 @@ export default async function CancelPage({
     nowInTimezone(business?.timezone)
   );
 
-  return <CancelAppointment token={token} poster={poster} initialState={state} />;
+  // Comprobante de transferencia: el cliente puede subirlo (o reemplazarlo)
+  // desde este enlace mientras la cita esté pendiente y el negocio cobre por
+  // transferencia; si ya fue aceptado, se le muestra.
+  const receiptStatus = (appointment.transfer_receipt_status ?? null) as TransferReceiptStatus | null;
+  let receipt: CancelReceipt | null = null;
+  if (receiptStatus === "accepted") {
+    receipt = { status: receiptStatus, note: null };
+  } else if (appointment.status === "pending") {
+    const { data: transfer } = await supabase
+      .from("business_payment_methods")
+      .select("id")
+      .eq("business_id", appointment.business_id as string)
+      .eq("type", "transfer")
+      .eq("is_enabled", true)
+      .maybeSingle();
+    if (transfer) {
+      receipt = {
+        status: receiptStatus,
+        note: (appointment.transfer_receipt_note as string | null) ?? null,
+      };
+    }
+  }
+
+  return (
+    <CancelAppointment token={token} poster={poster} initialState={state} receipt={receipt} />
+  );
 }

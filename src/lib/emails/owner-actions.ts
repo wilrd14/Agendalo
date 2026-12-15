@@ -5,11 +5,12 @@ import { escapeHtml } from "@/lib/resend/email-templates";
 
 /**
  * Correos que la clienta recibe cuando el dueño actúa sobre su cita desde el
- * panel (confirmar o cancelar). Plantillas propias, en el mundo «Afiche de
- * fiesta»: papel, tinta, rosa solo para el botón, esquinas rectas.
+ * panel (confirmar, cancelar o rechazar el comprobante de transferencia).
+ * Plantillas propias, en el mundo «Afiche de fiesta»: papel, tinta, rosa solo
+ * para el botón, esquinas rectas.
  */
 
-export type OwnerAction = "confirmed" | "cancelled";
+export type OwnerAction = "confirmed" | "cancelled" | "receipt_rejected";
 
 export interface OwnerActionEmailData {
   businessName: string;
@@ -27,6 +28,8 @@ export interface OwnerActionEmailData {
   cancelUrl?: string | null;
   /** Enlace a la página de reservas (correo de cancelación). */
   bookingUrl?: string | null;
+  /** Enlace para subir otro comprobante (correo de comprobante rechazado). */
+  receiptUrl?: string | null;
 }
 
 const PAPER = "#f2f3f3";
@@ -109,6 +112,27 @@ export function ownerActionEmail(
         <p style="margin:0 0 8px;font-size:16px;">${e(d.businessName)} confirmó tu cita. Te esperamos.</p>
         ${details(d)}
         ${cancel}
+        ${contact}`
+      ),
+    };
+  }
+
+  if (action === "receipt_rejected") {
+    const why = d.reason?.trim()
+      ? `<p style="margin:0 0 24px;font-size:15px;"><strong>Motivo:</strong> ${e(d.reason.trim())}</p>`
+      : "";
+    const upload = d.receiptUrl
+      ? `<p style="margin:0;">${button(d.receiptUrl, "Subir otro comprobante")}</p>`
+      : "";
+    return {
+      subject: `${d.businessName} no pudo validar tu comprobante`,
+      html: layout(
+        "Revisa tu comprobante",
+        `${hello}
+        <p style="margin:0 0 8px;font-size:16px;">${e(d.businessName)} no pudo validar el comprobante de transferencia de tu cita. Tu cita sigue pendiente.</p>
+        ${details(d)}
+        ${why}
+        ${upload}
         ${contact}`
       ),
     };

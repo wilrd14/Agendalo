@@ -133,7 +133,13 @@ export function buildBookingEmail(
         intro: `Tu reserva en ${data.businessName} quedó registrada. Está pendiente hasta que el negocio reciba tu transferencia y la confirme.`,
         status: "Pendiente de pago",
         paymentRows: [{ label: "Monto a transferir", value: money(data.servicePrice) }],
-        transfer: { title: "Datos para transferir", rows, notes: transfer.transfer_notes },
+        transfer: {
+          title: "Datos para transferir",
+          rows,
+          notes: transfer.transfer_notes,
+          // La página del enlace del correo también recibe el comprobante.
+          receiptUrl: data.cancelUrl ?? undefined,
+        },
       }),
     };
   }

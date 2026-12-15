@@ -205,6 +205,10 @@ export interface Database {
           google_calendar_event_id: string | null;
           deposit_amount: number | null;
           deposit_status: "unpaid" | "paid" | "refunded" | null;
+          transfer_receipt_path: string | null;
+          transfer_receipt_status: "submitted" | "accepted" | "rejected" | null;
+          transfer_receipt_uploaded_at: string | null;
+          transfer_receipt_note: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -227,6 +231,10 @@ export interface Database {
           google_calendar_event_id?: string | null;
           deposit_amount?: number | null;
           deposit_status?: "unpaid" | "paid" | "refunded" | null;
+          transfer_receipt_path?: string | null;
+          transfer_receipt_status?: "submitted" | "accepted" | "rejected" | null;
+          transfer_receipt_uploaded_at?: string | null;
+          transfer_receipt_note?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -249,6 +257,10 @@ export interface Database {
           google_calendar_event_id?: string | null;
           deposit_amount?: number | null;
           deposit_status?: "unpaid" | "paid" | "refunded" | null;
+          transfer_receipt_path?: string | null;
+          transfer_receipt_status?: "submitted" | "accepted" | "rejected" | null;
+          transfer_receipt_uploaded_at?: string | null;
+          transfer_receipt_note?: string | null;
           created_at?: string;
           updated_at?: string;
         };

@@ -9,6 +9,7 @@ La app corre como Worker con el adaptador OpenNext (`@opennextjs/cloudflare`). C
 
 ## Secretos (solo en Cloudflare, nunca en git)
 `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, `PAYPAL_CLIENT_SECRET`, `DIVISA_API_KEY`, `EMAIL_INTERNAL_SECRET`.
+Con Paddle activo, también `PADDLE_API_KEY` y `PADDLE_WEBHOOK_SECRET` (ver `docs/PADDLE-SETUP.md`).
 Se suben con `npx wrangler secret bulk` (JSON por stdin) o `npx wrangler secret put NOMBRE`.
 Otros valores no secretos (IDs de planes y del webhook de PayPal) van en `vars` de `wrangler.jsonc`.
 

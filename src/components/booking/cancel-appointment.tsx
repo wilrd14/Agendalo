@@ -8,6 +8,8 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { CancellationState } from "@/lib/cancellation";
+import type { TransferReceiptStatus } from "@/lib/transfer-receipt";
+import TransferReceiptUpload from "@/components/booking/transfer-receipt-upload";
 
 export interface CancelPoster {
   serviceName: string;
@@ -19,6 +21,12 @@ export interface CancelPoster {
   /** "HH:MM" */
   startTime: string;
   endTime: string;
+}
+
+/** Comprobante de transferencia de la cita (null: no aplica). */
+export interface CancelReceipt {
+  status: TransferReceiptStatus | null;
+  note: string | null;
 }
 
 const HEADINGS: Record<CancellationState, string> = {
@@ -42,10 +50,12 @@ export default function CancelAppointment({
   token,
   poster,
   initialState,
+  receipt = null,
 }: {
   token: string;
   poster: CancelPoster;
   initialState: CancellationState;
+  receipt?: CancelReceipt | null;
 }) {
   const [state, setState] = useState<CancellationState>(initialState);
   const [justCancelled, setJustCancelled] = useState(false);
@@ -165,6 +175,17 @@ export default function CancelAppointment({
           </dd>
         </div>
       </dl>
+
+      {receipt && state !== "cancelled" && state !== "past" && (
+        <div className="mt-8 max-w-xl">
+          <TransferReceiptUpload
+            token={token}
+            businessName={poster.businessName}
+            initialStatus={receipt.status}
+            initialNote={receipt.note}
+          />
+        </div>
+      )}
 
       {state === "allowed" && (
         <form onSubmit={handleCancel} className="mt-8 flex max-w-xl flex-col gap-4">

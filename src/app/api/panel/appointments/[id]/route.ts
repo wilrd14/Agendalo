@@ -11,6 +11,7 @@ import {
 } from "@/lib/appointment-rules";
 import { sendOwnerActionEmail } from "@/lib/emails/owner-actions";
 import { appointmentRecipient } from "@/lib/booking-contact";
+import type { TransferReceiptStatus } from "@/lib/transfer-receipt";
 
 export const dynamic = "force-dynamic";
 
@@ -34,6 +35,17 @@ const bodySchema = z.discriminatedUnion("action", [
     amount: z.number().positive(),
     method: z.enum(["transfer", "cash"]),
   }),
+  // Comprobante de transferencia: aceptar confirma la cita (y, si el dueño
+  // pone el monto, registra el pago); rechazar deja la cita pendiente para
+  // que el cliente suba otro.
+  z.object({
+    action: z.literal("accept-receipt"),
+    amount: z.number().positive().optional(),
+  }),
+  z.object({
+    action: z.literal("reject-receipt"),
+    reason: z.string().trim().max(500).optional(),
+  }),
 ]);
 
 export type PanelAppointmentAction = z.infer<typeof bodySchema>;
@@ -48,6 +60,7 @@ interface AppointmentRecord {
   deposit_amount: number | null;
   deposit_status: DepositStatus | null;
   cancel_token: string | null;
+  transfer_receipt_status: TransferReceiptStatus | null;
   services: { name: string; price: number; currency: string } | null;
   client_contact_name: string | null;
   client_contact_email: string | null;
@@ -98,7 +111,7 @@ export async function POST(
     const { data: raw, error: loadError } = await admin
       .from("appointments")
       .select(
-        "id, business_id, date, start_time, end_time, status, deposit_amount, deposit_status, cancel_token, services(name, price, currency), client_contact_name, client_contact_email, payments(amount, currency, status, is_deposit)"
+        "id, business_id, date, start_time, end_time, status, deposit_amount, deposit_status, cancel_token, transfer_receipt_status, services(name, price, currency), client_contact_name, client_contact_email, payments(amount, currency, status, is_deposit)"
       )
       .eq("id", id)
       .eq("business_id", business.id)
@@ -131,7 +144,12 @@ export async function POST(
     switch (body.action) {
       case "confirm": {
         if (appt.status !== "pending") return fail("Solo se confirman citas pendientes", 409);
-        await updateAppointment({ status: "confirmed" });
+        // Confirmar con un comprobante por revisar equivale a aceptarlo.
+        await updateAppointment(
+          appt.transfer_receipt_status === "submitted"
+            ? { status: "confirmed", transfer_receipt_status: "accepted", transfer_receipt_note: null }
+            : { status: "confirmed" }
+        );
         const emailSent = recipient
           ? await sendOwnerActionEmail(recipient, "confirmed", {
               ...emailData,
@@ -186,6 +204,68 @@ export async function POST(
         if (payError) throw payError;
         await updateAppointment({ deposit_status: "refunded" });
         return NextResponse.json({ ok: true, deposit_status: "refunded" });
+      }
+
+      case "accept-receipt": {
+        if (appt.transfer_receipt_status !== "submitted") {
+          return fail("No hay un comprobante por revisar en esta cita", 409);
+        }
+        if (appt.status !== "pending") return fail("Solo se aceptan comprobantes de citas pendientes", 409);
+        let amount: number | null = null;
+        if (body.amount !== undefined) {
+          const due = balanceDue(appt);
+          amount = Math.round(body.amount * 100) / 100;
+          if (amount > due) return fail("El monto supera el saldo pendiente", 400);
+        }
+        await updateAppointment({ status: "confirmed", transfer_receipt_status: "accepted", transfer_receipt_note: null });
+        let payment: unknown = null;
+        if (amount !== null && amount > 0) {
+          const { data, error } = await admin
+            .from("payments")
+            .insert({
+              business_id: business.id,
+              appointment_id: appt.id,
+              amount,
+              currency: appt.services?.currency ?? "DOP",
+              method: "transfer",
+              status: "completed",
+              is_deposit: false,
+            })
+            .select("id, amount, currency, status, is_deposit, method")
+            .single();
+          if (error) throw error;
+          payment = data;
+        }
+        const emailSent = recipient
+          ? await sendOwnerActionEmail(recipient, "confirmed", {
+              ...emailData,
+              cancelUrl: appt.cancel_token ? `${siteUrl}/cancelar/${appt.cancel_token}` : null,
+            })
+          : false;
+        return NextResponse.json({
+          ok: true,
+          status: "confirmed",
+          transfer_receipt_status: "accepted",
+          payment,
+          emailSent,
+        });
+      }
+
+      case "reject-receipt": {
+        if (appt.transfer_receipt_status !== "submitted") {
+          return fail("No hay un comprobante por revisar en esta cita", 409);
+        }
+        if (appt.status !== "pending") return fail("Solo se rechazan comprobantes de citas pendientes", 409);
+        const reason = body.reason || null;
+        await updateAppointment({ transfer_receipt_status: "rejected", transfer_receipt_note: reason });
+        const emailSent = recipient
+          ? await sendOwnerActionEmail(recipient, "receipt_rejected", {
+              ...emailData,
+              reason,
+              receiptUrl: appt.cancel_token ? `${siteUrl}/cancelar/${appt.cancel_token}` : null,
+            })
+          : false;
+        return NextResponse.json({ ok: true, transfer_receipt_status: "rejected", emailSent });
       }
 
       case "register-payment": {

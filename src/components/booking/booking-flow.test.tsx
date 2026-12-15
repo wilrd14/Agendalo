@@ -225,6 +225,45 @@ describe("BookingFlow - elegir PayPal o transferencia", () => {
     expect(screen.getByText("Monto").nextSibling).toHaveTextContent("RD$1,000");
   });
 
+  it("tras reservar por transferencia deja subir el comprobante con el token de la cita", async () => {
+    mockFetch({
+      ...created,
+      "/api/appointments/receipt": { status: 201, json: { ok: true, status: "submitted" } },
+    });
+    await goToStep3({ paypalEnabled: true, paypalConversionRate: 60, transferMethod });
+    await fillContact();
+    fireEvent.click(screen.getByRole("radio", { name: /Transferencia bancaria/ }));
+    fireEvent.click(screen.getByText("Reservar y pagar por transferencia"));
+
+    expect(await screen.findByText("Sube tu comprobante")).toBeInTheDocument();
+    const enviar = screen.getByRole("button", { name: "Enviar comprobante" });
+    expect(enviar).toBeDisabled();
+
+    const file = new File([new Uint8Array([0xff, 0xd8, 0xff, 0])], "pago.jpg", { type: "image/jpeg" });
+    fireEvent.change(screen.getByLabelText(/Elegir foto o PDF/), { target: { files: [file] } });
+    expect(screen.getByText("pago.jpg")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Enviar comprobante" }));
+
+    expect(await screen.findByText("Comprobante enviado")).toBeInTheDocument();
+    const [[, init]] = fetchCalls("/api/appointments/receipt");
+    expect(init.method).toBe("POST");
+    expect((init.body as FormData).get("token")).toBe("c");
+  });
+
+  it("no deja elegir un archivo de un tipo no permitido", async () => {
+    mockFetch(created);
+    await goToStep3({ paypalEnabled: true, paypalConversionRate: 60, transferMethod });
+    await fillContact();
+    fireEvent.click(screen.getByRole("radio", { name: /Transferencia bancaria/ }));
+    fireEvent.click(screen.getByText("Reservar y pagar por transferencia"));
+
+    await screen.findByText("Sube tu comprobante");
+    const file = new File(["<svg/>"], "pago.svg", { type: "image/svg+xml" });
+    fireEvent.change(screen.getByLabelText(/Elegir foto o PDF/), { target: { files: [file] } });
+    expect(screen.getByRole("alert")).toHaveTextContent(/foto .* o un PDF/);
+    expect(screen.getByRole("button", { name: "Enviar comprobante" })).toBeDisabled();
+  });
+
   it("con depósito, transferir el depósito muestra solo el depósito a transferir", async () => {
     mockFetch(created);
     await goToStep3({

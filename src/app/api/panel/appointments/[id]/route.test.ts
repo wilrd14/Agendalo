@@ -232,3 +232,55 @@ describe("registrar pago", () => {
     expect(state.inserts).toHaveLength(0);
   });
 });
+
+describe("comprobante de transferencia", () => {
+  it("aceptar confirma la cita, marca el comprobante, registra el pago y avisa por correo", async () => {
+    state.appointment = appointment({ transfer_receipt_status: "submitted" });
+    const res = await call({ action: "accept-receipt", amount: 1000 });
+    expect(res.status).toBe(200);
+    expect(state.updates[0].patch).toEqual({
+      status: "confirmed",
+      transfer_receipt_status: "accepted",
+      transfer_receipt_note: null,
+    });
+    expect(state.inserts[0]).toMatchObject({
+      table: "payments",
+      payload: { amount: 1000, currency: "DOP", method: "transfer", status: "completed", is_deposit: false },
+    });
+    expect(mockSendEmail.mock.calls[0][0].subject).toMatch(/confirmada/i);
+  });
+
+  it("aceptar sin monto confirma la cita sin registrar pago", async () => {
+    state.appointment = appointment({ transfer_receipt_status: "submitted" });
+    expect((await call({ action: "accept-receipt" })).status).toBe(200);
+    expect(state.inserts).toHaveLength(0);
+  });
+
+  it("no acepta un monto mayor que el saldo pendiente y no cambia nada", async () => {
+    state.appointment = appointment({ transfer_receipt_status: "submitted" });
+    expect((await call({ action: "accept-receipt", amount: 5000 })).status).toBe(400);
+    expect(state.updates).toHaveLength(0);
+    expect(state.inserts).toHaveLength(0);
+  });
+
+  it("409 si no hay comprobante por revisar", async () => {
+    expect((await call({ action: "accept-receipt" })).status).toBe(409);
+    state.appointment = appointment({ transfer_receipt_status: "accepted", status: "confirmed" });
+    expect((await call({ action: "reject-receipt" })).status).toBe(409);
+    expect(state.updates).toHaveLength(0);
+  });
+
+  it("rechazar deja la cita pendiente, guarda el motivo y envía el enlace para subir otro", async () => {
+    state.appointment = appointment({ transfer_receipt_status: "submitted" });
+    const res = await call({ action: "reject-receipt", reason: "No se ve el monto" });
+    expect(res.status).toBe(200);
+    expect(state.updates[0].patch).toEqual({
+      transfer_receipt_status: "rejected",
+      transfer_receipt_note: "No se ve el monto",
+    });
+    const mail = mockSendEmail.mock.calls[0][0];
+    expect(mail.subject).toMatch(/comprobante/i);
+    expect(mail.html).toContain("No se ve el monto");
+    expect(mail.html).toContain("/cancelar/tok");
+  });
+});

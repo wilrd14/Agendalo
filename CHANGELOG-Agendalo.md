@@ -2,6 +2,10 @@
 
 Sistema de Reservas SaaS (Next.js 16 + Supabase + Tailwind + shadcn/ui + TypeScript).
 
+## 15 de diciembre de 2026
+
+- **Comprobante de transferencia** (rama `feat/transfer-receipt`): el cliente que reserva para pagar por transferencia sube la foto o el PDF del comprobante en «Tu cita está reservada» (o desde el enlace del correo). El dueño lo ve en Citas («Comprobante por revisar») y lo acepta (confirma la cita y, si quiere, registra el pago) o lo rechaza con motivo (la cita sigue pendiente y el cliente recibe un correo para subir otro). Bucket privado `transfer-receipts`; migración `20261215140000_transfer_receipts.sql`.
+
 ## 10 de diciembre de 2026
 
 - **Dominio:** el dominio de producción es `agendalo.dev` (ya comprado; reemplaza a `agendalo.us` en código y docs).

@@ -17,7 +17,7 @@ import { DepositTag, StatusTag, shortTime } from "@/components/appointments/stat
 import { toast } from "sonner";
 import { addDays, format } from "date-fns";
 import { es } from "date-fns/locale";
-import { Check, X, CheckCheck, DollarSign, Banknote, Search } from "lucide-react";
+import { Check, X, CheckCheck, DollarSign, Banknote, Search, FileText } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { formatMoney } from "@/lib/money";
@@ -30,6 +30,7 @@ import {
   type BusinessNow,
   type DepositStatus,
 } from "@/lib/appointment-rules";
+import type { TransferReceiptStatus } from "@/lib/transfer-receipt";
 
 interface Service {
   id?: string;
@@ -63,7 +64,19 @@ interface Appointment {
   deposit_status: DepositStatus | null;
   cancellation_reason?: string | null;
   payments?: AppointmentPayment[] | null;
+  transfer_receipt_status?: TransferReceiptStatus | null;
+  transfer_receipt_uploaded_at?: string | null;
+  transfer_receipt_note?: string | null;
 }
+
+const receiptLabel: Record<TransferReceiptStatus, string> = {
+  submitted: "Comprobante por revisar",
+  accepted: "Comprobante aceptado",
+  rejected: "Comprobante rechazado",
+};
+
+/** El comprobante se abre por el servidor (bucket privado, enlace firmado). */
+const receiptHref = (id: string) => `/api/panel/appointments/${id}/receipt`;
 
 type PaymentMethod = "transfer" | "cash";
 
@@ -133,6 +146,11 @@ export default function AppointmentsManager({
   const [payTarget, setPayTarget] = useState<Appointment | null>(null);
   const [payAmount, setPayAmount] = useState("");
   const [payMethod, setPayMethod] = useState<PaymentMethod>("transfer");
+  const [acceptTarget, setAcceptTarget] = useState<Appointment | null>(null);
+  const [acceptRegister, setAcceptRegister] = useState(true);
+  const [acceptAmount, setAcceptAmount] = useState("");
+  const [rejectTarget, setRejectTarget] = useState<Appointment | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
 
   const now: BusinessNow = nowProp ?? (today ? { date: today, time: browserNow().time } : browserNow());
   const todayIso = today ?? now.date;
@@ -169,6 +187,9 @@ export default function AppointmentsManager({
       patchAppointment(appointment.id, {
         status,
         ...(status === "pending" ? { cancellation_reason: null } : {}),
+        ...(action === "confirm" && appointment.transfer_receipt_status === "submitted"
+          ? { transfer_receipt_status: "accepted" as const, transfer_receipt_note: null }
+          : {}),
       });
       const label = `Cita ${statusConfig[status].label.toLowerCase()}`;
       toast.success(
@@ -263,6 +284,78 @@ export default function AppointmentsManager({
     if (ok) setPayTarget(null);
   };
 
+  // Comprobante de transferencia: aceptar confirma la cita (y registra el
+  // pago si el dueño lo marca); rechazar la deja pendiente y avisa al cliente.
+  const openAccept = (appointment: Appointment) => {
+    const due = balanceDue(appointment);
+    setAcceptAmount(due > 0 ? String(due) : "");
+    setAcceptRegister(due > 0);
+    setAcceptTarget(appointment);
+  };
+
+  const acceptDue = acceptTarget ? balanceDue(acceptTarget) : 0;
+  const parsedAccept = Number(acceptAmount.replace(",", "."));
+  const acceptError =
+    !acceptTarget || !acceptRegister
+      ? null
+      : acceptAmount.trim() === "" || !Number.isFinite(parsedAccept) || parsedAccept <= 0
+        ? "Escribe un monto mayor que cero."
+        : parsedAccept > acceptDue
+          ? `No puede superar el saldo pendiente (${formatMoney(acceptDue, acceptTarget.services?.currency ?? "DOP")}).`
+          : null;
+
+  const submitAccept = async () => {
+    if (!acceptTarget || acceptError) return;
+    const target = acceptTarget;
+    const amount = acceptRegister ? Math.round(parsedAccept * 100) / 100 : undefined;
+    const ok = await run(
+      target,
+      { action: "accept-receipt", ...(amount ? { amount } : {}) },
+      (json) => {
+        const payment = json.payment as AppointmentPayment | null | undefined;
+        patchAppointment(target.id, {
+          status: "confirmed",
+          transfer_receipt_status: "accepted",
+          transfer_receipt_note: null,
+          ...(payment ? { payments: [...(target.payments ?? []), payment] } : {}),
+        });
+        toast.success(
+          json.emailSent
+            ? "Comprobante aceptado y cita confirmada. Le avisamos al cliente por correo."
+            : "Comprobante aceptado y cita confirmada"
+        );
+      }
+    );
+    if (ok) setAcceptTarget(null);
+  };
+
+  const openReject = (appointment: Appointment) => {
+    setRejectReason("");
+    setRejectTarget(appointment);
+  };
+
+  const submitReject = async () => {
+    if (!rejectTarget) return;
+    const target = rejectTarget;
+    const reason = rejectReason.trim();
+    const ok = await run(
+      target,
+      { action: "reject-receipt", ...(reason ? { reason } : {}) },
+      (json) => {
+        patchAppointment(target.id, {
+          transfer_receipt_status: "rejected",
+          transfer_receipt_note: reason || null,
+        });
+        toast.success(
+          json.emailSent
+            ? "Comprobante rechazado. Le pedimos al cliente que suba otro."
+            : "Comprobante rechazado"
+        );
+      }
+    );
+    if (ok) setRejectTarget(null);
+  };
+
   const matchesSearch = (a: Appointment) => {
     if (!search) return true;
     const q = search.toLowerCase();
@@ -290,6 +383,9 @@ export default function AppointmentsManager({
       ? searched.length
       : searched.filter((a) => a.status === status).length;
   const pendingCount = countFor("pending");
+  const receiptsToReview = searched.filter(
+    (a) => a.status === "pending" && a.transfer_receipt_status === "submitted"
+  ).length;
 
   const tomorrowIso = format(
     addDays(new Date(todayIso + "T00:00:00"), 1),
@@ -393,6 +489,16 @@ export default function AppointmentsManager({
               </span>
             </>
           )}
+          {filter === "all" && receiptsToReview > 0 && (
+            <>
+              {" · "}
+              <span className="font-semibold">
+                {receiptsToReview === 1
+                  ? "1 comprobante por revisar"
+                  : `${receiptsToReview} comprobantes por revisar`}
+              </span>
+            </>
+          )}
         </p>
       )}
 
@@ -463,6 +569,8 @@ export default function AppointmentsManager({
                     const paid =
                       appointment.status !== "cancelled" && isFullyPaid(appointment);
                     const busy = busyId === appointment.id;
+                    const receipt = appointment.transfer_receipt_status ?? null;
+                    const receiptToReview = isPending && receipt === "submitted";
 
                     return (
                       <li
@@ -525,6 +633,21 @@ export default function AppointmentsManager({
                               appointment.deposit_status && (
                                 <DepositTag status={appointment.deposit_status} />
                               )}
+                            {receipt && appointment.status !== "cancelled" && (
+                              <span
+                                className={cn(
+                                  "inline-flex h-6 flex-none items-center gap-1 whitespace-nowrap px-2 text-xs font-semibold",
+                                  receipt === "submitted"
+                                    ? "marker text-foreground"
+                                    : receipt === "accepted"
+                                      ? "bg-muted text-foreground"
+                                      : "border border-dashed border-destructive text-destructive"
+                                )}
+                              >
+                                <FileText aria-hidden className="h-3 w-3" />
+                                {receiptLabel[receipt]}
+                              </span>
+                            )}
                             {paid && (
                               <span className="inline-flex h-6 flex-none items-center gap-1 whitespace-nowrap border border-foreground px-2 text-xs font-semibold text-foreground">
                                 <Check aria-hidden className="h-3 w-3" /> Pagado
@@ -538,6 +661,34 @@ export default function AppointmentsManager({
                                 {appointment.cancellation_reason}
                               </p>
                             )}
+                          {receipt && (
+                            <p className="text-sm">
+                              <a
+                                href={receiptHref(appointment.id)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-semibold underline underline-offset-4"
+                              >
+                                Ver comprobante
+                              </a>
+                              {appointment.transfer_receipt_uploaded_at && (
+                                <span className="text-muted-foreground">
+                                  {" · subido el "}
+                                  {format(
+                                    new Date(appointment.transfer_receipt_uploaded_at),
+                                    "d MMM, HH:mm",
+                                    { locale: es }
+                                  )}
+                                </span>
+                              )}
+                            </p>
+                          )}
+                          {receipt === "rejected" && appointment.transfer_receipt_note && (
+                            <p className="text-sm">
+                              <span className="font-semibold">Motivo del rechazo: </span>
+                              {appointment.transfer_receipt_note}
+                            </p>
+                          )}
                           {appointment.notes && (
                             <p className="bg-muted px-3 py-2 text-sm text-foreground">
                               <span className="font-semibold">Nota: </span>
@@ -548,9 +699,29 @@ export default function AppointmentsManager({
 
                         {/* Acciones */}
                         <div className="flex flex-wrap gap-2 md:max-w-[22rem] md:justify-end">
+                          {receiptToReview && (
+                            <>
+                              <Button
+                                variant="ink"
+                                disabled={busy}
+                                className={cn(actionSize, "flex-1 md:flex-none")}
+                                onClick={() => openAccept(appointment)}
+                              >
+                                <Check className="mr-1 h-4 w-4" /> Aceptar comprobante
+                              </Button>
+                              <Button
+                                variant="outline"
+                                disabled={busy}
+                                className={cn(actionSize, "flex-1 md:flex-none")}
+                                onClick={() => openReject(appointment)}
+                              >
+                                Rechazar comprobante
+                              </Button>
+                            </>
+                          )}
                           {isActive && (
                             <>
-                              {isPending && (
+                              {isPending && !receiptToReview && (
                                 <Button
                                   variant="ink"
                                   disabled={busy}
@@ -701,6 +872,130 @@ export default function AppointmentsManager({
             </Button>
             <Button onClick={submitRefund} disabled={busyId !== null}>
               {busyId ? "Guardando..." : "Sí, ya lo reembolsé"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Aceptar comprobante de transferencia */}
+      <Dialog
+        open={acceptTarget !== null}
+        onOpenChange={(open) => !open && setAcceptTarget(null)}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display text-3xl">Aceptar comprobante</DialogTitle>
+            <DialogDescription className="first-letter:uppercase">
+              {describe(acceptTarget)}
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitAccept();
+            }}
+          >
+            <p className="text-sm">
+              Revisa que la transferencia llegó a tu cuenta antes de aceptar.{" "}
+              {acceptTarget && (
+                <a
+                  href={receiptHref(acceptTarget.id)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold underline underline-offset-4"
+                >
+                  Ver comprobante
+                </a>
+              )}
+            </p>
+            {acceptDue > 0 && (
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={acceptRegister}
+                    onChange={(e) => setAcceptRegister(e.target.checked)}
+                    className="size-4 accent-foreground"
+                  />
+                  Registrar el pago por transferencia
+                </label>
+                {acceptRegister && (
+                  <>
+                    <Label htmlFor="accept-amount">
+                      Monto recibido ({acceptTarget?.services?.currency ?? "DOP"})
+                    </Label>
+                    <Input
+                      id="accept-amount"
+                      type="number"
+                      inputMode="decimal"
+                      min={0.01}
+                      step={0.01}
+                      max={acceptDue}
+                      className="tabular"
+                      value={acceptAmount}
+                      aria-invalid={acceptError ? true : undefined}
+                      aria-describedby={acceptError ? "accept-amount-error" : undefined}
+                      onChange={(e) => setAcceptAmount(e.target.value)}
+                    />
+                    {acceptError && (
+                      <p id="accept-amount-error" className="text-sm text-destructive">
+                        {acceptError}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+            <p className="text-sm text-muted-foreground">
+              La cita queda confirmada y le avisamos al cliente por correo.
+            </p>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setAcceptTarget(null)}>
+                Volver
+              </Button>
+              <Button type="submit" disabled={busyId !== null || acceptError !== null}>
+                {busyId ? "Guardando..." : "Aceptar y confirmar"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rechazar comprobante de transferencia */}
+      <Dialog
+        open={rejectTarget !== null}
+        onOpenChange={(open) => !open && setRejectTarget(null)}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display text-3xl">Rechazar comprobante</DialogTitle>
+            <DialogDescription className="first-letter:uppercase">
+              {describe(rejectTarget)}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="reject-reason">Motivo (opcional)</Label>
+            <Textarea
+              id="reject-reason"
+              value={rejectReason}
+              maxLength={500}
+              rows={3}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="Ej.: el monto no coincide, o no se ve la referencia"
+              aria-describedby="reject-reason-hint"
+            />
+            <p id="reject-reason-hint" className="text-sm text-muted-foreground">
+              La cita sigue pendiente. Le enviaremos un correo al cliente para que
+              suba otro comprobante{rejectReason.trim() ? ", con este motivo" : ""}.
+            </p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRejectTarget(null)}>
+              Volver
+            </Button>
+            <Button variant="destructive" onClick={submitReject} disabled={busyId !== null}>
+              {busyId ? "Guardando..." : "Rechazar comprobante"}
             </Button>
           </DialogFooter>
         </DialogContent>

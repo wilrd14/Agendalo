@@ -56,6 +56,8 @@ export interface PosterEmail {
     title: string;
     rows: EmailRow[];
     notes?: string | null;
+    /** Enlace donde el cliente sube el comprobante de la transferencia. */
+    receiptUrl?: string;
   };
   /** Nota corta bajo los pagos. */
   note?: string;
@@ -93,6 +95,10 @@ export function posterEmail(data: PosterEmail): string {
           <p style="margin:0 0 8px;color:${INK};font-size:16px;font-weight:700;">${esc(data.transfer.title)}</p>
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rowsHtml(data.transfer.rows)}</table>
           ${data.transfer.notes ? `<p style="margin:10px 0 0;color:${INK};font-size:14px;line-height:1.5;">${esc(data.transfer.notes)}</p>` : ""}
+          ${data.transfer.receiptUrl ? `<p style="margin:14px 0 0;color:${INK};font-size:14px;line-height:1.5;">Cuando transfieras, sube el comprobante para que el negocio confirme tu cita.</p>
+          <table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:10px;"><tr><td style="background:${INK};">
+            <a href="${esc(data.transfer.receiptUrl)}" style="display:inline-block;padding:12px 20px;font-family:${FONT};font-size:15px;font-weight:600;color:${CARD};text-decoration:none;">Subir comprobante</a>
+          </td></tr></table>` : ""}
         </td></tr>
       </table>`
     : "";

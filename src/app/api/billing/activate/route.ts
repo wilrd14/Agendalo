@@ -4,6 +4,7 @@ import { acquireAccountOperation, releaseAccountOperation } from "@/lib/account-
 import { signupTrialEnd, verifyFreeTrialPlan } from "@/lib/signup-trial";
 import { activatePaypalSubscription, getPaypalSubscription } from "@/lib/paypal";
 import { cancelSubscriptionRow, cancelSupersededSubscriptions, expireOtherPendingSubscriptions, isPendingStale } from "@/lib/subscriptions";
+import { finalizePaddleCheckout } from "@/lib/paddle-billing";
 
 export const maxDuration = 60;
 
@@ -34,9 +35,20 @@ export async function POST(req: NextRequest) {
       if (!business) return fail("No se encontró tu negocio.", 404);
 
       const { data: pending, error } = await service.from("subscriptions")
-        .select("id, plan, status, paypal_subscription_id, created_at, requires_server_activation,signup_trial,current_period_end")
+        .select("id, plan, status, paypal_subscription_id, paddle_transaction_id, created_at, requires_server_activation,signup_trial,current_period_end")
         .eq("id", body.subscriptionId).eq("business_id", business.id).maybeSingle();
       if (error) throw error;
+      // Checkout de Paddle: se confirma consultando la transacción en Paddle.
+      if (pending?.paddle_transaction_id) {
+        if (pending.status === "active") return NextResponse.json({ active: true });
+        if (pending.status !== "approval_pending") {
+          return fail("Este intento ya no está disponible. Inicia uno nuevo si quieres suscribirte.", 409);
+        }
+        const result = await finalizePaddleCheckout(service, pending, { ownerId: user.id, businessId: business.id });
+        if (result === "active") return NextResponse.json({ active: true });
+        if (result === "pending") return NextResponse.json({ active: false }, { status: 202 });
+        return fail("Paddle no confirmó este pago. No se activó ningún plan.", 409);
+      }
       if (!pending?.requires_server_activation || !pending.paypal_subscription_id) {
         return fail("No se encontró una suscripción para activar.", 404);
       }

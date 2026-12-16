@@ -4,6 +4,7 @@ import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { getPaypalSubscription } from "@/lib/paypal";
 import { signupTrialEnd } from "@/lib/signup-trial";
 import { BILLABLE_STATUSES, cancelSubscriptionRow } from "@/lib/subscriptions";
+import { settlePaddleCheckouts } from "@/lib/paddle-billing";
 
 export async function POST() {
   try {
@@ -79,12 +80,22 @@ export async function POST() {
         );
       }
 
-      // Un cambio de plan a medio aprobar ya no aplica.
+      // Un cambio de plan a medio aprobar ya no aplica. Los checkouts de
+      // Paddle se anulan allí; uno que ya se pagó se activa y se cancela.
+      if (await settlePaddleCheckouts(service, { ownerId: user.id, businessId: business.id }).catch(() => false)) {
+        const { data: paid } = await service.from("subscriptions")
+          .select("id,paypal_subscription_id,paddle_subscription_id,current_period_end,trial_ends_at")
+          .eq("business_id", business.id).in("status", [...BILLABLE_STATUSES]);
+        for (const sub of paid ?? []) {
+          await cancelSubscriptionRow(service, sub, "Cancelado por el usuario", { keepAccess: true });
+        }
+      }
       await service
         .from("subscriptions")
         .update({ status: "expired" })
         .eq("business_id", business.id)
-        .eq("status", "approval_pending");
+        .eq("status", "approval_pending")
+        .is("paddle_transaction_id", null);
 
       return NextResponse.json({ ok: true });
     } finally {

@@ -3,6 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { getPaypalSubscription } from "@/lib/paypal";
 import { signupTrialEnd } from "@/lib/signup-trial";
+import { getPaddleSubscription, paddleEnabled } from "@/lib/paddle";
+import { finalizePaddleCheckout, paddleRowUpdate, settlePaddleCheckouts } from "@/lib/paddle-billing";
 import {
   cancelSupersededSubscriptions,
   expireOtherPendingSubscriptions,
@@ -90,9 +92,24 @@ export async function POST(request: Request) {
       }
     }
 
-    // 2. Si el pendiente ya se aprobó en PayPal, pasa a ser el plan vigente
-    //    y el anterior se da de baja (para no cobrar dos veces).
-    if (pending?.paypal_subscription_id) {
+    // 1b. Checkouts de Paddle de más de 24 h: si se pagaron se activan; si
+    //     no, se anulan en Paddle y caducan.
+    const ids = { ownerId: user.id, businessId: business.id };
+    if (rows.some((r) => r.status === "approval_pending" && r.paddle_transaction_id && isPendingStale(r, now))) {
+      await settlePaddleCheckouts(service, ids, { stale: true }).catch((err) =>
+        console.error("billing/sync: no se pudieron revisar checkouts viejos de Paddle", err));
+    }
+
+    // 2. Si el pendiente ya se aprobó en PayPal (o se pagó en Paddle), pasa a
+    //    ser el plan vigente y el anterior se da de baja (para no cobrar dos veces).
+    if (pending?.paddle_transaction_id) {
+      try {
+        const result = await finalizePaddleCheckout(service, pending, ids);
+        if (result !== "pending") pending = null;
+      } catch {
+        // Paddle no responde: se deja como está.
+      }
+    } else if (pending?.paypal_subscription_id) {
       try {
         const detail = await getPaypalSubscription(pending.paypal_subscription_id);
         const mapped = PAYPAL_STATUS_TO_DB[detail.status];
@@ -124,9 +141,30 @@ export async function POST(request: Request) {
     const current = pickCurrentSubscription(rows);
     let currentStatus = current?.status ?? null;
     let currentPeriodEnd = current?.current_period_end ?? null;
+    let currentPlan = current?.plan ?? null;
+    let currentTrialEnd = current?.trial_ends_at ?? null;
+    let updatePaymentUrl: string | null = null;
 
-    // 3. Sincronizar la vigente con PayPal (estado y próxima renovación).
-    if (current?.paypal_subscription_id) {
+    // 3. Sincronizar la vigente con Paddle o PayPal (estado y próxima renovación).
+    if (current?.paddle_subscription_id) {
+      try {
+        const sub = await getPaddleSubscription(current.paddle_subscription_id);
+        const next = paddleRowUpdate(sub);
+        const changed = next.status !== currentStatus || next.current_period_end !== currentPeriodEnd ||
+          ("plan" in next && next.plan !== currentPlan) ||
+          ("trial_ends_at" in next && next.trial_ends_at !== currentTrialEnd);
+        if (changed) {
+          await service.from("subscriptions").update(next).eq("id", current.id);
+          currentStatus = next.status;
+          currentPeriodEnd = next.current_period_end ?? currentPeriodEnd;
+          if ("plan" in next && next.plan) currentPlan = next.plan;
+          if ("trial_ends_at" in next) currentTrialEnd = next.trial_ends_at ?? currentTrialEnd;
+        }
+        if (sub.status === "past_due") updatePaymentUrl = sub.management_urls?.update_payment_method ?? null;
+      } catch {
+        // Paddle no responde: se deja el estado guardado.
+      }
+    } else if (current?.paypal_subscription_id) {
       try {
         const detail = await getPaypalSubscription(current.paypal_subscription_id);
         const newStatus = PAYPAL_STATUS_TO_DB[detail.status] ?? currentStatus;
@@ -171,18 +209,30 @@ export async function POST(request: Request) {
       subscription: stillInForce
         ? {
             id: current.id,
-            plan: current.plan,
+            plan: currentPlan,
             status: currentStatus,
+            provider: current.paddle_subscription_id ? "paddle" : current.paypal_subscription_id ? "paypal" : null,
             paypal_subscription_id: current.paypal_subscription_id,
+            paddle_subscription_id: current.paddle_subscription_id ?? null,
             current_period_start: current.current_period_start ?? null,
             current_period_end: currentPeriodEnd,
-            trial_ends_at: current.trial_ends_at ?? null,
-            in_trial: Boolean(current.trial_ends_at && Date.parse(current.trial_ends_at) > now),
+            trial_ends_at: currentTrialEnd,
+            in_trial: Boolean(currentTrialEnd && Date.parse(currentTrialEnd) > now),
+            update_payment_url: updatePaymentUrl,
           }
         : null,
       pending: pending
-        ? { id: pending.id, plan: pending.plan, created_at: pending.created_at ?? null, ready_to_activate: readyToActivate, signup_trial: pending.signup_trial === true }
+        ? {
+            id: pending.id,
+            plan: pending.plan,
+            created_at: pending.created_at ?? null,
+            ready_to_activate: readyToActivate,
+            signup_trial: pending.signup_trial === true,
+            provider: pending.paddle_transaction_id ? "paddle" : "paypal",
+          }
         : null,
+      // Con qué se contrata o cambia de plan desde esta página.
+      checkout_provider: paddleEnabled() ? "paddle" : "paypal",
       business: { name: business.name },
     });
   } catch (err) {

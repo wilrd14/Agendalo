@@ -15,28 +15,56 @@ import { toast } from "sonner";
 import { Check, Loader2, CreditCard, CheckCircle2, Clock } from "lucide-react";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
+import { payWithPaddle } from "@/lib/paddle-client";
 
 type Plan = "basic" | "pro";
+type Provider = "paddle" | "paypal";
 
 interface Subscription {
   id: string | null;
   plan: Plan | null;
   status: string | null;
+  provider?: Provider | null;
   paypal_subscription_id: string | null;
+  paddle_subscription_id?: string | null;
   current_period_start: string | null;
   current_period_end: string | null;
   trial_ends_at?: string | null;
   in_trial?: boolean;
+  /** Enlace de Paddle para cambiar la tarjeta cuando un cobro falló. */
+  update_payment_url?: string | null;
 }
 
-/** Cambio de plan iniciado pero sin aprobar en PayPal. */
+/** Cambio de plan iniciado pero sin aprobar en PayPal o sin pagar en Paddle. */
 interface PendingChange {
   id: string;
   plan: Plan | null;
   created_at: string | null;
   ready_to_activate?: boolean;
   signup_trial?: boolean;
+  provider?: Provider;
 }
+
+/** Lo que el servidor propone antes de cambiar en sitio una suscripción de Paddle. */
+interface PlanChangeOffer {
+  kind: "change" | "trial_change" | "reactivate";
+  plan: Plan;
+  from: Plan | null;
+  preview: { action: "charge" | "credit" | "none"; amount: string | null; currency: string | null };
+  nextBilledAt: string | null;
+}
+
+const providerName = (provider: Provider | null | undefined) =>
+  provider === "paddle" ? "Paddle" : "PayPal";
+
+/** Monto de Paddle (string en centavos) con su moneda. */
+const money = (amount: string | null, currency: string | null) => {
+  const value = Number(amount);
+  if (!amount || !Number.isFinite(value)) return null;
+  return new Intl.NumberFormat("es-DO", { style: "currency", currency: currency || "USD" }).format(value / 100);
+};
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const planName = (plan: Plan | null | undefined) => (plan === "pro" ? "Pro" : "Basic");
 
@@ -104,6 +132,9 @@ export default function BillingManager({ preferredPlan = null }: { preferredPlan
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [discarding, setDiscarding] = useState(false);
   const [activating, setActivating] = useState(false);
+  const [checkoutProvider, setCheckoutProvider] = useState<Provider>("paypal");
+  const [offer, setOffer] = useState<PlanChangeOffer | null>(null);
+  const [applying, setApplying] = useState(false);
   const trialEnd = subscription?.trial_ends_at ?? null;
   const inTrial = subscription?.in_trial === true;
 
@@ -113,6 +144,9 @@ export default function BillingManager({ preferredPlan = null }: { preferredPlan
       .then((data) => {
         setSubscription(data.subscription ?? null);
         setPending(data.pending ?? null);
+        if (data.checkout_provider === "paddle" || data.checkout_provider === "paypal") {
+          setCheckoutProvider(data.checkout_provider);
+        }
       })
       .catch(() => {});
   }, []);
@@ -150,23 +184,74 @@ export default function BillingManager({ preferredPlan = null }: { preferredPlan
     }
   };
 
-  const startSubscription = async (plan: Plan) => {
+  /**
+   * Tras pagar en Paddle, el servidor confirma la transacción con Paddle
+   * (no se fía del navegador). Paddle tarda unos segundos en crear la
+   * suscripción, así que se reintenta un rato antes de dejarlo a la página.
+   */
+  const confirmPaddleCheckout = async (subscriptionId: string) => {
+    for (let i = 0; i < 15; i++) {
+      const res = await fetch("/api/billing/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscriptionId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.active) return true;
+      if (!res.ok && res.status !== 502) throw new Error(data.error || "No se pudo confirmar el pago.");
+      await sleep(2000);
+    }
+    return false;
+  };
+
+  const startSubscription = async (plan: Plan, confirm = false) => {
     setStarting(plan);
     try {
       const res = await fetch("/api/billing/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan }),
+        body: JSON.stringify({ plan, confirm }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Error al iniciar suscripción");
+      if (!res.ok) {
+        if (data.refresh) await loadSubscription();
+        throw new Error(data.error || "Error al iniciar suscripción");
+      }
 
       if (data.approveUrl) {
         // Redirect to PayPal approval
         window.location.assign(data.approveUrl as string);
         return;
       }
-      toast.error("No se obtuvo la URL de aprobación");
+      if (data.confirm) {
+        // Cambio en sitio en Paddle: se muestra qué pasará antes de aplicarlo.
+        setOffer(data.confirm as PlanChangeOffer);
+        return;
+      }
+      if (data.changed) {
+        setOffer(null);
+        await loadSubscription();
+        toast.success(
+          data.kind === "reactivate"
+            ? `Tu plan ${planName(data.plan)} sigue activo`
+            : `Cambiaste al plan ${planName(data.plan)}`
+        );
+        return;
+      }
+      if (data.transactionId && data.subscriptionId) {
+        const paid = await payWithPaddle(data.transactionId as string, data.email ?? undefined);
+        if (!paid) {
+          await loadSubscription();
+          toast.info("No se completó el pago. Puedes retomarlo cuando quieras.");
+          return;
+        }
+        const active = await confirmPaddleCheckout(data.subscriptionId as string);
+        await loadSubscription();
+        if (active) toast.success(`Plan ${planName(plan)} activado`);
+        else toast.info("Recibimos tu pago. Paddle aún lo está confirmando; esta página se actualizará al volver a abrirla.");
+        return;
+      }
+      toast.error("No se pudo iniciar el pago");
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Error al iniciar suscripción";
@@ -209,7 +294,8 @@ export default function BillingManager({ preferredPlan = null }: { preferredPlan
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Error al descartar el cambio");
       await loadSubscription();
-      toast.success("Cambio de plan descartado");
+      if (data.activated) toast.success("Tu pago ya se había confirmado: el plan quedó activo");
+      else toast.success("Cambio de plan descartado");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Error al descartar el cambio");
     } finally {
@@ -225,6 +311,19 @@ export default function BillingManager({ preferredPlan = null }: { preferredPlan
   /** Hay un plan vigente (aunque esté cancelado con periodo pagado). */
   const hasPlan = Boolean(subscription && activePlan);
   const status = statusLabel[subscription?.status ?? ""];
+  const provider = subscription?.provider ?? (subscription?.paddle_subscription_id ? "paddle" : "paypal");
+  const providerId = provider === "paddle" ? subscription?.paddle_subscription_id : subscription?.paypal_subscription_id;
+  const pendingIsPaddle = pending?.provider === "paddle";
+
+  const applyOffer = async () => {
+    if (!offer) return;
+    setApplying(true);
+    try {
+      await startSubscription(offer.plan, true);
+    } finally {
+      setApplying(false);
+    }
+  };
 
   return (
     <div className="space-y-10">
@@ -262,9 +361,26 @@ export default function BillingManager({ preferredPlan = null }: { preferredPlan
               </p>
             )}
             <p className="text-sm text-muted-foreground">
-              Gestionado por PayPal ·{" "}
-              <span className="font-mono text-xs break-all">{subscription.paypal_subscription_id}</span>
+              Gestionado por {providerName(provider)}
+              {providerId && (
+                <>
+                  {" · "}
+                  <span className="font-mono text-xs break-all">{providerId}</span>
+                </>
+              )}
             </p>
+            {subscription.status === "past_due" && subscription.update_payment_url && (
+              <p className="text-sm">
+                <a
+                  className="font-semibold underline underline-offset-4"
+                  href={subscription.update_payment_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Actualizar método de pago en Paddle
+                </a>
+              </p>
+            )}
           </div>
           {isBilling && (
             <Button
@@ -300,14 +416,18 @@ export default function BillingManager({ preferredPlan = null }: { preferredPlan
             <Clock aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
             <div className="space-y-1">
               <h2 id="pending-change-title" className="font-semibold text-foreground">
-                {pending.ready_to_activate
+                {pendingIsPaddle
+                  ? `Pago del plan ${planName(pending.plan)} sin completar`
+                  : pending.ready_to_activate
                   ? `Plan ${planName(pending.plan)} listo para activar`
                   : hasPlan
                     ? `Cambio a ${planName(pending.plan)} pendiente de aprobación`
                     : `Plan ${planName(pending.plan)} pendiente de aprobación`}
               </h2>
               <p className="text-sm text-muted-foreground">
-                {pending.ready_to_activate
+                {pendingIsPaddle
+                  ? "No se completó el pago en Paddle. Tu plan actual no cambia hasta que pagues."
+                  : pending.ready_to_activate
                   ? pending.signup_trial
                     ? "PayPal aprobó tu solicitud. Inicia la prueba sin cargo hoy y cancela antes del primer cobro si no quieres continuar."
                     : "PayPal aprobó tu solicitud. Confirma la activación para iniciar el cobro del plan."
@@ -328,7 +448,9 @@ export default function BillingManager({ preferredPlan = null }: { preferredPlan
               ) : (
                 <CreditCard className="h-4 w-4" />
               )}
-              {pending.ready_to_activate ? (pending.signup_trial ? "Iniciar prueba gratuita" : "Activar y empezar a pagar") : "Retomar en PayPal"}
+              {pendingIsPaddle
+                ? "Retomar el pago"
+                : pending.ready_to_activate ? (pending.signup_trial ? "Iniciar prueba gratuita" : "Activar y empezar a pagar") : "Retomar en PayPal"}
             </Button>
             {!pending.signup_trial && <Button
               variant="outline"
@@ -418,8 +540,10 @@ export default function BillingManager({ preferredPlan = null }: { preferredPlan
           })}
         </div>
         <p className="mt-6 max-w-[70ch] text-sm text-muted-foreground">
-          Los pagos se procesan de forma segura a través de PayPal, en dólares. Al
-          suscribirte aceptas los términos de la facturación recurrente mensual.
+          {checkoutProvider === "paddle"
+            ? "Los pagos se procesan de forma segura a través de Paddle, en dólares, con tarjeta u otros métodos que Paddle ofrezca en tu país. Paddle figura como vendedor en tu estado de cuenta. "
+            : "Los pagos se procesan de forma segura a través de PayPal, en dólares. "}
+          Al suscribirte aceptas los términos de la facturación recurrente mensual.
         </p>
       </section>
 
@@ -435,7 +559,7 @@ export default function BillingManager({ preferredPlan = null }: { preferredPlan
               ¿Cancelar tu suscripción?
             </DialogTitle>
             <DialogDescription>
-              PayPal deja de cobrarte. Conservas el plan {planName(activePlan)}
+              {providerName(provider)} deja de cobrarte. Conservas el plan {planName(activePlan)}
               {subscription?.current_period_end
                 ? ` hasta el ${longDate(subscription.current_period_end)}`
                 : " hasta el fin del periodo pagado"}
@@ -460,6 +584,52 @@ export default function BillingManager({ preferredPlan = null }: { preferredPlan
               {cancelling ? "Cancelando..." : "Sí, cancelar"}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={offer !== null}
+        onOpenChange={(open) => {
+          if (!applying && !open) setOffer(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-md" showCloseButton={!applying}>
+          {offer && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="font-display text-3xl">
+                  {offer.kind === "reactivate"
+                    ? `¿Mantener el plan ${planName(offer.plan)}?`
+                    : `¿Cambiar al plan ${planName(offer.plan)}?`}
+                </DialogTitle>
+                <DialogDescription>
+                  {offer.kind === "reactivate"
+                    ? `Se quita la cancelación y Paddle vuelve a cobrar ${plans.find((p) => p.id === offer.plan)?.usdPrice ?? ""} al mes${
+                        subscription?.current_period_end ? ` desde el ${longDate(subscription.current_period_end)}` : ""
+                      }, como antes.`
+                    : offer.kind === "trial_change"
+                      ? `Sigues en la prueba gratuita y hoy no se cobra nada. El primer cobro${
+                          offer.nextBilledAt ? `, el ${longDate(offer.nextBilledAt)},` : ""
+                        } será del plan ${planName(offer.plan)}: ${plans.find((p) => p.id === offer.plan)?.usdPrice ?? ""} al mes.`
+                      : offer.preview.action === "charge" && money(offer.preview.amount, offer.preview.currency)
+                        ? `Paddle cobrará hoy ${money(offer.preview.amount, offer.preview.currency)} con tu método de pago guardado: la diferencia prorrateada por los días que quedan del mes. Desde la próxima renovación pagarás ${plans.find((p) => p.id === offer.plan)?.usdPrice ?? ""} al mes.`
+                        : offer.preview.action === "credit" && money(offer.preview.amount, offer.preview.currency)
+                          ? `Paddle te dejará un crédito de ${money(offer.preview.amount, offer.preview.currency)} por los días que quedan del mes, que se descuenta de tus próximos cobros. Desde la próxima renovación pagarás ${plans.find((p) => p.id === offer.plan)?.usdPrice ?? ""} al mes.`
+                          : `El cambio se aplica ahora. Desde la próxima renovación pagarás ${plans.find((p) => p.id === offer.plan)?.usdPrice ?? ""} al mes.`}
+                  {" "}Si en tu país aplica impuesto, Paddle lo suma.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setOffer(null)} disabled={applying}>
+                  Volver
+                </Button>
+                <Button onClick={applyOffer} disabled={applying}>
+                  {applying && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {applying ? "Aplicando..." : offer.kind === "reactivate" ? "Mantener plan" : "Confirmar cambio"}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </div>

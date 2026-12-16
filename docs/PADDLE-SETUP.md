@@ -53,7 +53,8 @@ compilar: deben estar en el entorno del build.
 4. **Checkout → Checkout settings**: pon como *Default payment link* la URL
    donde corre la app en pruebas (por ejemplo `http://localhost:3000/onboarding`).
    Sin esto Paddle.js no abre el checkout de una transacción.
-5. En `.env.local`:
+5. En `.env.development.local` (o en `.env.local` si ese archivo no apunta a
+   producción):
    ```
    PADDLE_ENV=sandbox
    NEXT_PUBLIC_PADDLE_ENV=sandbox
@@ -64,7 +65,8 @@ compilar: deben estar en el entorno del build.
    ```
    node scripts/paddle-create-prices.mjs --env .env.local
    ```
-   Copia las dos líneas `PADDLE_PRICE_BASIC=` y `PADDLE_PRICE_PRO=` a `.env.local`.
+   Copia las dos líneas `PADDLE_PRICE_BASIC=` y `PADDLE_PRICE_PRO=` al mismo
+   archivo donde pusiste la clave.
 7. (Opcional para probar en local) **Developer tools → Notifications → New destination**.
    La app confirma los pagos consultando la transacción en Paddle, así que el
    alta y Facturación funcionan sin webhook; el webhook mantiene al día las
@@ -78,7 +80,45 @@ compilar: deben estar en el entorno del build.
 8. Prueba un alta con la tarjeta de prueba `4242 4242 4242 4242`, cualquier
    fecha futura y CVC `100`.
 9. Aplica la migración `supabase/migrations/20261215120000_paddle_checkout.sql`
-   en la base de pruebas (guarda el id de la transacción del checkout).
+   solo en la base local (ver abajo). Nunca con `--linked`, `--db-url` ni
+   `supabase db push`, que van a la base remota.
+
+### Probar en tu PC sin tocar producción
+
+`.env.local` puede apuntar a la base de producción. En desarrollo, Next.js lee
+primero `.env.development.local` y solo usa `.env.local` para lo que el primero
+no define. Así que la prueba local va en `.env.development.local` (no se sube:
+`.gitignore` excluye `.env*`).
+
+1. `git checkout feat/paddle-checkout`
+2. Si no existe `supabase/config.toml`: `npx supabase init`. Luego
+   `npx supabase start`. Al terminar imprime la *API URL*
+   (`http://127.0.0.1:54321`), la clave pública y la *service_role* de la base
+   local; `npx supabase status` las vuelve a mostrar.
+3. `npx supabase migration up` aplica las migraciones pendientes, incluida
+   `20261215120000_paddle_checkout.sql`, a la base local (es lo que hace sin
+   banderas).
+4. Crea `.env.development.local` con, como mínimo:
+   ```
+   NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
+   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<clave pública local>
+   SUPABASE_SERVICE_ROLE_KEY=<service_role local>
+   NEXT_PUBLIC_SITE_URL=http://localhost:3000
+   PAYPAL_ENV=sandbox
+   PADDLE_ENV=sandbox
+   NEXT_PUBLIC_PADDLE_ENV=sandbox
+   ```
+   Las cuatro de Paddle sandbox (`PADDLE_API_KEY` `pdl_sdbx_…`,
+   `NEXT_PUBLIC_PADDLE_CLIENT_TOKEN` `test_…`, `PADDLE_PRICE_BASIC`,
+   `PADDLE_PRICE_PRO`) pueden quedarse en `.env.local` si ya están ahí; si no,
+   ponlas aquí. Deja `RESEND_API_KEY=` vacío si no quieres correos reales.
+5. Antes de registrarte, comprueba:
+   - al correr `npm run dev`, la línea *Environments* lista
+     `.env.development.local` antes que `.env.local`;
+   - el correo de confirmación del registro llega al buzón local de Supabase
+     (`http://127.0.0.1:54324`), no a tu correo: si llega a tu correo, la app
+     está usando producción y hay que parar;
+   - el checkout de Paddle dice *sandbox* / *test mode*.
 
 ### Qué probar en sandbox
 
